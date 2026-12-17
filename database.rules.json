@@ -1,0 +1,41 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "roles": {
+      "$uid": { ".read": "auth != null && auth.uid === $uid" }
+    },
+    "devices": {
+      "$device": {
+        "live": {
+          ".read": true,
+          ".write": "auth != null && root.child('roles').child(auth.uid).val() === 'device'"
+        },
+        "history": {
+          ".read": true,
+          ".indexOn": ["ts"],
+          ".write": "auth != null && root.child('roles').child(auth.uid).val() === 'device'"
+        },
+        "command": {
+          ".read": "auth != null && (root.child('roles').child(auth.uid).val() === 'device' || root.child('roles').child(auth.uid).val() === 'operator')",
+          ".write": "auth != null && root.child('roles').child(auth.uid).val() === 'operator'",
+          ".validate": "newData.hasChildren(['id', 'action', 'ts', 'uid'])",
+          "id": { ".validate": "newData.isString() && newData.val().length >= 8 && newData.val().length < 40" },
+          "action": { ".validate": "newData.isString() && newData.val().matches(/^(pump_on|pump_off)$/)" },
+          "ts": { ".validate": "newData.val() === now" },
+          "uid": { ".validate": "newData.val() === auth.uid" },
+          "$other": { ".validate": false }
+        },
+        "settings": {
+          ".read": true,
+          ".write": "auth != null && root.child('roles').child(auth.uid).val() === 'operator'",
+          ".validate": "newData.hasChildren(['developer', 'ts', 'uid'])",
+          "developer": { ".validate": "newData.isBoolean()" },
+          "ts": { ".validate": "newData.val() === now" },
+          "uid": { ".validate": "newData.val() === auth.uid" },
+          "$other": { ".validate": false }
+        }
+      }
+    }
+  }
+}

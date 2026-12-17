@@ -1,0 +1,288 @@
+#define ENABLE_USER_AUTH
+#define ENABLE_DATABASE
+#include "cloud.h"
+#include "secrets.h"
+#include <WiFi.h>
+#include <WiFiManager.h>
+#include <ArduinoOTA.h>
+#include <NetworkClientSecure.h>
+#include <ArduinoJson.h>
+#include <FirebaseClient.h>
+#include <esp_wifi.h>
+#include <time.h>
+#include <sys/time.h>
+
+#define DEVICE_PATH "/devices/aqua-regen-1"
+#define SETUP_AP    "AquaRegen-Setup"
+
+static const uint32_t HISTORY_EVERY_MS = 60000;
+static const uint32_t PORTAL_OPEN_MS   = 180000;  // then retry the saved Wi-Fi
+static const uint32_t SAVED_TRY_MS     = 100000;  // long enough for a router to start
+static const uint32_t SETTINGS_EVERY_MS = 5000;
+
+// Root certificates shipped with the ESP32 core, used to verify Firebase's identity
+extern const uint8_t caBundleStart[] asm("_binary_x509_crt_bundle_start");
+extern const uint8_t caBundleEnd[]   asm("_binary_x509_crt_bundle_end");
+
+using AsyncClient = AsyncClientClass;
+static NetworkClientSecure ssl, streamSsl;
+static AsyncClient client(ssl), streamClient(streamSsl);
+static UserAuth userAuth(FIREBASE_API_KEY, DEVICE_EMAIL, DEVICE_PASSWORD, 3000);
+static FirebaseApp app;
+static RealtimeDatabase db;
+
+struct Ack { char id[40]; };
+static QueueHandle_t readingQ, commandQ, ackQ;
+static volatile bool forgetWifi = false, updating = false, netOff = false, setupAllowed = false, setupInUse = false;
+static volatile bool developer = false, liveSent = false, historySent = false, settingsRead = false;
+static const char* volatile status = "starting";
+static char lastCommandId[40] = "";
+
+const char* cloudStatus() { return status; }
+bool cloudUpdating() { return updating; }
+bool cloudDeveloper() { return developer; }
+bool cloudReported() { return liveSent && historySent && settingsRead; }
+void cloudClearReported() { liveSent = false; }
+bool cloudSetupInUse() { return setupInUse; }
+void cloudStop() { netOff = true; }
+void cloudForgetWifi() { forgetWifi = true; }
+void cloudPublish(const Reading& r) { xQueueOverwrite(readingQ, &r); }
+bool cloudTakeCommand(CloudCommand& out) { return xQueueReceive(commandQ, &out, 0) == pdTRUE; }
+void cloudAck(const char* id) { Ack a; strlcpy(a.id, id, sizeof a.id); xQueueOverwrite(ackQ, &a); }
+
+static bool clockSet() { return time(nullptr) > 1700000000; }
+static int64_t nowMs() { timeval tv; gettimeofday(&tv, nullptr); return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000; }
+static bool configured() { return strncmp(FIREBASE_API_KEY, "YOUR_", 5) && strncmp(DATABASE_URL, "YOUR_", 5) && strncmp(DEVICE_EMAIL, "YOUR_", 5); }
+
+static void handleForget() {
+  if (!forgetWifi) return;
+  Serial.println(">> Saved Wi-Fi erased, restarting");
+  WiFiManager wm; wm.resetSettings();
+  delay(500); ESP.restart();
+}
+
+static bool savedWifi(wifi_config_t& c) {
+  c = {};
+  esp_wifi_get_config(WIFI_IF_STA, &c);
+  return c.sta.ssid[0];
+}
+
+// Keeps trying the saved Wi-Fi. The router may have only just been switched on.
+static void trySaved(uint32_t forMs) {
+  status = "connecting to Wi-Fi";
+  for (uint32_t start = millis(); !netOff && millis() - start < forMs;) {
+    WiFi.disconnect();
+    vTaskDelay(pdMS_TO_TICKS(200));
+    WiFi.begin();
+    for (int i = 0; i < 120 && !netOff; i++) {
+      if (WiFi.status() == WL_CONNECTED) return;
+      handleForget();
+      vTaskDelay(pdMS_TO_TICKS(100));
+    }
+  }
+}
+
+// After power-on, opens the phone setup hotspot if the saved Wi-Fi can't be joined.
+// After an hourly wake-up it only tries the saved Wi-Fi. False if told to stop.
+static bool connectWifi() {
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t info) {
+    static uint8_t last = 0;
+    uint8_t reason = info.wifi_sta_disconnected.reason;
+    if (reason != last) Serial.printf(">> Wi-Fi problem: %s [%u]\n", WiFi.disconnectReasonName((wifi_err_reason_t)reason), reason);
+    last = reason;
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  WiFi.setAutoReconnect(false);   // trySaved() does the retrying
+  WiFi.mode(WIFI_STA);
+  wifi_config_t saved;
+  Serial.printf(">> Saved Wi-Fi: %s\n", savedWifi(saved) ? (const char*)saved.sta.ssid : "none");
+
+  while (!netOff && WiFi.status() != WL_CONNECTED) {
+    if (savedWifi(saved)) trySaved(SAVED_TRY_MS);
+    if (netOff || WiFi.status() == WL_CONNECTED) break;
+    if (!setupAllowed) { vTaskDelay(pdMS_TO_TICKS(500)); continue; }
+
+    WiFiManager wm;
+    wm.setDebugOutput(false);
+    wm.setConfigPortalBlocking(false);
+    wm.setTitle("Aqua Regen");
+    status = "waiting for Wi-Fi setup (join AquaRegen-Setup on your phone)";
+    if (saved.sta.ssid[0]) Serial.printf(">> Could not join saved Wi-Fi \"%s\"; it will be tried again in 3 minutes\n", (const char*)saved.sta.ssid);
+    Serial.printf(">> To choose a Wi-Fi network: on your phone join \"%s\" (password \"%s\"), then open http://192.168.4.1\n", SETUP_AP, SETUP_AP_PASSWORD);
+    wm.startConfigPortal(SETUP_AP, SETUP_AP_PASSWORD);
+    uint32_t lastUsed = millis();
+    while (!netOff && wm.getConfigPortalActive() && WiFi.status() != WL_CONNECTED) {
+      wm.process();
+      handleForget();
+      setupInUse = WiFi.softAPgetStationNum() > 0;
+      if (setupInUse) lastUsed = millis();
+      if (millis() - lastUsed > PORTAL_OPEN_MS) break;
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    setupInUse = false;
+    if (wm.getConfigPortalActive()) wm.stopConfigPortal();
+  }
+  if (netOff) return false;
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  Serial.printf(">> Wi-Fi connected: %s, address %s, signal %d dBm\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), WiFi.RSSI());
+  return true;
+}
+
+[[noreturn]] static void stayOff() {
+  WiFi.setAutoReconnect(false);
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  status = "off until the next wake-up";
+  for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
+}
+
+// Firmware updates from a computer on the same Wi-Fi (see README).
+static void startOta() {
+  ArduinoOTA.setHostname("aqua-regen");
+  ArduinoOTA.setPassword(OTA_PASSWORD);
+  ArduinoOTA.onStart([]() {
+    updating = true;                   // loop() now keeps the pump off; the router must stay on
+    Serial.println(">> Wi-Fi update started, pump off");
+    vTaskDelay(pdMS_TO_TICKS(500));    // give it time to do so before any data arrives
+  });
+  ArduinoOTA.onProgress([](unsigned int, unsigned int) { vTaskDelay(1); });
+  ArduinoOTA.onEnd([]() { Serial.println(">> Wi-Fi update complete, restarting"); });
+  ArduinoOTA.onError([](ota_error_t e) {
+    updating = false;                  // keep running the current firmware
+    Serial.printf(">> Wi-Fi update failed [%u]\n", e);
+  });
+  ArduinoOTA.begin();
+  Serial.printf(">> Wi-Fi updates ready at %s\n", WiFi.localIP().toString().c_str());
+}
+
+static void onResult(AsyncResult& r) {
+  if (r.isResult() && r.isError())
+    Serial.printf(">> Firebase error (%s): %s [%d]\n", r.uid().c_str(), r.error().message().c_str(), r.error().code());
+}
+
+static void onSent(AsyncResult& r) {
+  onResult(r);
+  if (r.isError() || !r.available()) return;
+  if (r.uid() == "live") liveSent = true;
+  if (r.uid() == "history") historySent = true;
+}
+
+// {"developer":true,...}, or null if the switch has never been used
+static void onSettings(AsyncResult& r) {
+  onResult(r);
+  if (r.isError() || !r.available()) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, r.to<RealtimeDatabaseResult>().to<const char*>())) return;
+  developer = doc["developer"] | false;
+  settingsRead = true;
+}
+
+static void onCommand(AsyncResult& r) {
+  onResult(r);
+  if (!r.isResult() || !r.available()) return;
+  RealtimeDatabaseResult& s = r.to<RealtimeDatabaseResult>();
+  if (!s.isStream()) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, s.to<const char*>()) || !doc.is<JsonObject>()) return;
+
+  const char* id = doc["id"] | "";
+  ctl::Action action = ctl::parseAction(doc["action"] | "");
+  if (!*id || action == ctl::Action::None || !strcmp(id, lastCommandId)) return;
+  strlcpy(lastCommandId, id, sizeof lastCommandId);
+  if (!ctl::commandIsFresh(doc["ts"] | (int64_t)0, nowMs(), clockSet())) {
+    Serial.println(">> Old web command ignored");
+    return;
+  }
+  CloudCommand c; c.action = action; strlcpy(c.id, id, sizeof c.id);
+  xQueueSend(commandQ, &c, 0);
+}
+
+static String toJson(const Reading& r, bool live, const char* ackId) {
+  JsonDocument d;
+  d["ts"][".sv"] = "timestamp";
+  // A missing sensor is left out, never sent as 0
+  if (r.hasAir)   { d["tempC"] = serialized(String(r.tempC, 1)); d["hum"] = serialized(String(r.hum, 1)); }
+  if (r.hasSoil)  { d["tdsPpm"] = serialized(String(r.tdsPpm, 0)); d["wet"] = r.wet; }
+  if (r.hasPower) { d["busV"] = serialized(String(r.busV, 2)); d["mA"] = serialized(String(r.mA, 1)); d["W"] = serialized(String(r.W, 2)); }
+  if (live) {
+    if (r.hasSoil) d["tdsMv"] = serialized(String(r.tdsMv, 0));
+    d["inaOk"] = r.hasPower;
+    d["developer"] = r.developer;
+    d["nextInS"] = r.nextInS;
+    d["pumpUntilS"] = r.pumpUntilS;
+    d["relay1"] = r.router;
+    d["relay2"] = r.pump;
+    d["sensorPower"] = r.sensorPower;
+    d["pumpLeftS"] = r.pumpLeftS;
+    d["firmware"] = __DATE__ " " __TIME__;
+    d["rssi"] = WiFi.RSSI();
+    d["uptimeS"] = millis() / 1000;
+    if (*ackId) d["ackId"] = ackId;
+  }
+  String out; serializeJson(d, out);
+  return out;
+}
+
+static void cloudTask(void*) {
+  if (!connectWifi()) stayOff();
+  configTime(0, 0, "pool.ntp.org", "time.google.com");
+  startOta();
+
+  if (!configured()) {
+    status = "Wi-Fi connected; Firebase details missing in secrets.h";
+    Serial.println(">> Firebase is not set up yet: fill in secrets.h and upload again");
+    for (;;) { if (netOff) stayOff(); handleForget(); ArduinoOTA.handle(); vTaskDelay(pdMS_TO_TICKS(50)); }
+  }
+
+  size_t bundleSize = caBundleEnd - caBundleStart;
+  ssl.setCACertBundle(caBundleStart, bundleSize);
+  streamSsl.setCACertBundle(caBundleStart, bundleSize);
+  ssl.setHandshakeTimeout(10);
+  streamSsl.setHandshakeTimeout(10);
+
+  initializeApp(client, app, getAuth(userAuth), onResult, "auth");
+  app.getApp<RealtimeDatabase>(db);
+  db.url(DATABASE_URL);
+  streamClient.setSSEFilters("get,put,patch,keep-alive,cancel,auth_revoked");
+  db.get(streamClient, DEVICE_PATH "/command", onCommand, true, "command");
+
+  Ack ack = {""};
+  uint32_t lastHistory = millis() - HISTORY_EVERY_MS, lastSettings = millis() - SETTINGS_EVERY_MS, offlineSince = 0;
+  for (;;) {
+    if (netOff) stayOff();
+    handleForget();
+    ArduinoOTA.handle();
+    app.loop();
+    if (WiFi.status() != WL_CONNECTED) {
+      status = "Wi-Fi lost, reconnecting";
+      if (!offlineSince) offlineSince = millis() | 1;
+      else if (millis() - offlineSince > 30000) { WiFi.reconnect(); offlineSince = millis() | 1; }
+    } else {
+      offlineSince = 0;
+      status = app.ready() ? "online" : "signing in to Firebase";
+      xQueueReceive(ackQ, &ack, 0);
+      if (app.ready() && client.taskCount() < 3 && millis() - lastSettings >= SETTINGS_EVERY_MS) {
+        lastSettings = millis();
+        db.get(client, DEVICE_PATH "/settings", onSettings, false, "settings");
+      }
+      Reading r;
+      // Skip readings while earlier ones are still waiting, so old data can't pile up
+      if (app.ready() && client.taskCount() < 3 && xQueueReceive(readingQ, &r, 0) == pdTRUE) {
+        db.set<object_t>(client, DEVICE_PATH "/live", object_t(toJson(r, true, ack.id)), onSent, "live");
+        if (clockSet() && millis() - lastHistory >= HISTORY_EVERY_MS) {
+          lastHistory = millis();
+          db.set<object_t>(client, String(DEVICE_PATH "/history/") + String((uint32_t)time(nullptr)), object_t(toJson(r, false, "")), onSent, "history");
+        }
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+}
+
+void cloudBegin(bool allowSetup) {
+  setupAllowed = allowSetup;
+  readingQ = xQueueCreate(1, sizeof(Reading));
+  commandQ = xQueueCreate(4, sizeof(CloudCommand));
+  ackQ     = xQueueCreate(1, sizeof(Ack));
+  xTaskCreatePinnedToCore(cloudTask, "cloud", 16384, nullptr, 1, nullptr, 0);
+}

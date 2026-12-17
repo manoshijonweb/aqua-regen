@@ -1,0 +1,81 @@
+// Run: see README, "Tests".
+#include "../firmware/aqua_regen/control_logic.h"
+#include <stdio.h>
+using namespace ctl;
+static int failed = 0, passed = 0;
+#define CHECK(x) do { if (x) passed++; else { failed++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
+const uint32_t MIN = 60000, H = CYCLE_MS;
+
+// Ticks once a second; returns when the board may sleep, or `until`.
+static uint32_t run(Controller& c, uint32_t from, uint32_t until, uint32_t reportedAt) {
+  for (uint32_t t = from; t < until; t += 1000) { c.tick(t, t >= reportedAt, false); if (c.sleepMs(t)) return t; }
+  return until;
+}
+
+int main() {
+  CHECK(CYCLE_MS == 60 * MIN); CHECK(PUMP_RUN_MS >= 10 * MIN && PUMP_RUN_MS <= 15 * MIN);
+  CHECK(CONNECT_MAX_MS + PUMP_RUN_MS < CYCLE_MS);
+
+  { // a normal hourly wake-up: router, report, router off, pump, sleep
+    Controller c; c.start(0, false, false); CHECK(c.router && c.online && !c.pump);
+    c.tick(20000, true, false); CHECK(c.router && !c.pump);            // sent early: router still gets its minute
+    CHECK(c.tick(MIN, true, false) == Event::PumpStarted); CHECK(!c.router && !c.online && c.pump); CHECK(c.sleepMs(MIN) == 0);
+    CHECK(c.tick(MIN + PUMP_RUN_MS - 1, true, false) == Event::None); CHECK(c.pump);
+    CHECK(c.tick(MIN + PUMP_RUN_MS, true, false) == Event::PumpFinished); CHECK(!c.pump);
+    CHECK(c.sleepMs(MIN + PUMP_RUN_MS) == H - MIN - PUMP_RUN_MS); }    // wakes exactly one hour after the last wake-up
+
+  { // no internet: give up, still run the pump, still sleep
+    Controller c; c.start(0, false, false); uint32_t t = run(c, 0, H, H);
+    CHECK(t == CONNECT_MAX_MS + PUMP_RUN_MS); CHECK(!c.router); CHECK(c.sleepMs(t) == H - t); }
+
+  { // slow report
+    Controller c; c.start(0, false, false); CHECK(run(c, 0, H, 150000) == 150000 + PUMP_RUN_MS); }
+
+  { // after power-on: awake 10 minutes with the pump running, then finish and sleep
+    Controller c; c.start(0, true, false); c.tick(MIN, true, false); CHECK(c.pump && c.online && c.router);
+    c.tick(POWER_ON_MS - 1, true, false); CHECK(c.online); c.tick(POWER_ON_MS, true, false); CHECK(!c.online && !c.router && c.pump);
+    CHECK(run(c, POWER_ON_MS, H, 0) == MIN + PUMP_RUN_MS); }
+
+  { // someone using the setup page keeps it awake
+    Controller c; c.start(0, true, false); c.tick(MIN, true, true); c.tick(POWER_ON_MS + MIN, true, true); CHECK(c.online);
+    c.tick(POWER_ON_MS + 2 * MIN, true, false); CHECK(!c.online); }
+
+  { // developer mode: never sleeps, pump still runs once each hour
+    Controller c; c.start(0, false, false); CHECK(!c.setDeveloper(true, 5000)); int runs = 0;
+    for (uint32_t t = 5000; t < 5 * H; t += 1000) { if (c.tick(t, true, false) == Event::PumpStarted) runs++; CHECK(c.online && c.router); CHECK(c.sleepMs(t) == 0); if (failed) break; }
+    CHECK(runs == 5);
+    // switched off: the page hears first, then it sleeps until the next hour
+    uint32_t t = 5 * H + 30 * MIN; c.tick(5 * H, true, false); c.tick(5 * H + PUMP_RUN_MS, true, false);
+    CHECK(c.setDeveloper(false, t)); c.tick(t + 1000, false, false); CHECK(c.online && c.sleepMs(t + 1000) == 0);
+    c.tick(t + MIN, true, false); CHECK(!c.online); CHECK(c.sleepMs(t + MIN) == 29 * MIN); CHECK(!c.setDeveloper(false, t)); }
+
+  { // manual pump: same limit, repeats don't extend, stop counts as this hour's run
+    Controller c; c.start(0, false, false); c.setDeveloper(true, 0); c.apply(Action::PumpOn, 1000); CHECK(c.pumpLeftS(1000) == 720);
+    c.apply(Action::PumpOn, 60000); c.tick(1000 + PUMP_RUN_MS - 1, true, false); CHECK(c.pump); c.tick(1000 + PUMP_RUN_MS, true, false); CHECK(!c.pump);
+    c.tick(20 * MIN, true, false); CHECK(!c.pump); c.apply(Action::PumpOn, 21 * MIN); CHECK(c.pump);
+    c.apply(Action::PumpOff, 22 * MIN); c.tick(23 * MIN, true, false); CHECK(!c.pump);
+    CHECK(c.tick(H, true, false) == Event::PumpStarted); }
+
+  { // restarted by a fault: skip the pump once, so a weak supply can't loop
+    Controller c; c.start(0, false, true); uint32_t t = run(c, 0, H, 30000); CHECK(t == MIN); CHECK(!c.pump); CHECK(c.sleepMs(t) == H - MIN); }
+
+  { // an update stops the pump; a failed update gives the run back
+    Controller c; c.start(0, true, false); c.tick(MIN, true, false); CHECK(c.pump); c.pausePump(); CHECK(!c.pump && c.router);
+    CHECK(c.tick(2 * MIN, true, false) == Event::PumpStarted); c.apply(Action::PumpOff, 3 * MIN); c.pausePump(); CHECK(c.pumpDone); }
+
+  { // what the page is told
+    Controller c; c.start(0, false, false); CHECK(c.nextInS(0) == 3600); CHECK(c.pumpUntilS(0) == 780); CHECK(c.pumpUntilS(30000) == 750);
+    c.tick(MIN, true, false); CHECK(c.pumpUntilS(MIN) == 720); c.tick(MIN + PUMP_RUN_MS, true, false); CHECK(c.pumpUntilS(MIN + PUMP_RUN_MS) == 0); CHECK(c.nextInS(H - 1) == 0); }
+
+  { // works across the 49-day millis() rollover
+    uint32_t s = 0xFFFFFFFFu - 30000; Controller c; c.start(s, false, false); c.tick(s + MIN, true, false); CHECK(c.pump);
+    c.tick(s + MIN + PUMP_RUN_MS, true, false); CHECK(!c.pump); CHECK(c.sleepMs(s + MIN + PUMP_RUN_MS) == H - MIN - PUMP_RUN_MS); }
+
+  CHECK(parseAction("pump_on") == Action::PumpOn); CHECK(parseAction("pump_off") == Action::PumpOff);
+  CHECK(parseAction("router_off") == Action::None); CHECK(parseAction("") == Action::None); CHECK(parseAction(nullptr) == Action::None);
+  const int64_t T = 1800000000000; CHECK(commandIsFresh(T, T + 15000, true)); CHECK(!commandIsFresh(T, T + 15001, true));
+  CHECK(commandIsFresh(T + 5000, T, true)); CHECK(!commandIsFresh(T + 5001, T, true)); CHECK(!commandIsFresh(T, T, false));
+
+  printf("%d passed, %d failed\n", passed, failed);
+  return failed ? 1 : 0;
+}

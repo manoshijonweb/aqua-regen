@@ -1,0 +1,121 @@
+// Hourly cycle, air pump and web-command rules. Plain C++ with no Arduino calls,
+// so the rules can be tested on a computer (see tests/test_control_logic.cpp).
+//
+// Each hour: router on -> connect -> send readings -> router off -> air pump -> sleep.
+// Developer mode, or the first minutes after power-on, keep the board awake and online.
+#pragma once
+#include <stdint.h>
+#include <string.h>
+
+namespace ctl {
+
+// ---------------- TIMINGS ----------------
+constexpr uint32_t CYCLE_MS       = 3600000;  // one wake-up every hour
+constexpr uint32_t PUMP_RUN_MS    = 720000;   // air pump: 12 minutes, the longest run in any mode
+constexpr uint32_t ROUTER_MIN_MS  = 60000;    // router stays on at least this long
+constexpr uint32_t CONNECT_MAX_MS = 240000;   // give up on the internet after this, then pump and sleep
+constexpr uint32_t POWER_ON_MS    = 600000;   // stay awake after power-on or the EN button
+// -----------------------------------------
+constexpr int64_t COMMAND_MAX_AGE_MS  = 15000;  // older web commands are ignored
+constexpr int64_t COMMAND_MAX_SKEW_MS = 5000;   // allowed clock difference
+
+enum class Action : uint8_t { None, PumpOn, PumpOff };
+enum class Event : uint8_t { None, PumpStarted, PumpFinished };
+
+inline Action parseAction(const char* s) {
+  if (!s) return Action::None;
+  if (!strcmp(s, "pump_on"))  return Action::PumpOn;
+  if (!strcmp(s, "pump_off")) return Action::PumpOff;
+  return Action::None;
+}
+
+// A command left in the database must never act after a restart or reconnect.
+inline bool commandIsFresh(int64_t commandMs, int64_t nowMs, bool clockSet) {
+  if (!clockSet) return false;
+  int64_t age = nowMs - commandMs;
+  return age <= COMMAND_MAX_AGE_MS && age >= -COMMAND_MAX_SKEW_MS;
+}
+
+struct Controller {
+  bool router = true, online = true;   // `online` false: Wi-Fi is finished until the next wake-up
+  bool pump = false, pumpDone = false, developer = false, sensorPower = true;
+  bool reporting = true;               // waiting for the readings to reach Firebase
+  uint32_t startAt = 0, cycleAt = 0, reportAt = 0, pumpOnAt = 0, stayMs = 0;
+
+  // poweredOn: started by power, EN or an update, not by the hourly timer.
+  // crashed: restarted by a fault or low voltage, possibly caused by the pump, so skip one run.
+  void start(uint32_t now, bool poweredOn, bool crashed) {
+    startAt = cycleAt = reportAt = now;
+    stayMs = poweredOn ? POWER_ON_MS : 0;
+    pumpDone = crashed;
+  }
+
+  void setPump(bool on, uint32_t now) {
+    if (pump == on) return;   // repeating "on" must not extend the run
+    pump = on;
+    if (on) pumpOnAt = now; else pumpDone = true;
+  }
+
+  // For a firmware update: the pump stops now and still gets its run if the update fails.
+  void pausePump() { if (pump) { pump = false; pumpDone = false; } }
+
+  void apply(Action a, uint32_t now) {
+    if (a == Action::PumpOn)  setPump(true, now);
+    if (a == Action::PumpOff) setPump(false, now);
+  }
+
+  // Returns true when developer mode was switched off: the page must hear about it before sleep.
+  bool setDeveloper(bool on, uint32_t now) {
+    if (on == developer) return false;
+    developer = on;
+    if (on) return false;
+    reporting = true;
+    reportAt = now;
+    return true;
+  }
+
+  // Call often. reported: this wake-up's readings are safely in Firebase.
+  // busy: someone is using the Wi-Fi setup page.
+  Event tick(uint32_t now, bool reported, bool busy) {
+    Event e = Event::None;
+    if (pump && now - pumpOnAt >= PUMP_RUN_MS) { setPump(false, now); e = Event::PumpFinished; }
+    if (now - cycleAt >= CYCLE_MS) { cycleAt += CYCLE_MS; pumpDone = false; }   // a new hour while awake
+
+    if (reporting) {
+      uint32_t waited = now - reportAt;
+      if (!(reported && waited >= ROUTER_MIN_MS) && waited < CONNECT_MAX_MS) return e;
+      reporting = false;
+    }
+    if (online && !developer && !busy && now - startAt >= stayMs) online = router = false;
+    if (!pump && !pumpDone) { setPump(true, now); e = Event::PumpStarted; }
+    return e;
+  }
+
+  // How long to sleep, or 0 while there is still something to do.
+  uint32_t sleepMs(uint32_t now) const {
+    if (online || reporting || pump || !pumpDone) return 0;
+    uint32_t used = now - cycleAt;
+    return used + 1000 >= CYCLE_MS ? 1000 : CYCLE_MS - used;
+  }
+
+  uint32_t nextInS(uint32_t now) const {   // until the next hourly cycle
+    uint32_t used = now - cycleAt;
+    return used >= CYCLE_MS ? 0 : (CYCLE_MS - used) / 1000;
+  }
+
+  uint32_t pumpLeftS(uint32_t now) const {
+    if (!pump) return 0;
+    uint32_t ran = now - pumpOnAt;
+    return ran >= PUMP_RUN_MS ? 0 : (PUMP_RUN_MS - ran + 999) / 1000;
+  }
+
+  // Until this hour's pump run should be over, including a run that is about to start. 0 if done.
+  uint32_t pumpUntilS(uint32_t now) const {
+    if (pump) return pumpLeftS(now);
+    if (pumpDone) return 0;
+    uint32_t waited = now - reportAt, wait = reporting && waited < ROUTER_MIN_MS ? ROUTER_MIN_MS - waited : 0;
+    return (wait + PUMP_RUN_MS) / 1000;
+  }
+};
+
+}  // namespace ctl

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#161a31">
+<title>Aqua Regen live</title>
+<meta name="description" content="Readings from the Aqua Regen sensors, checked every hour.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%236d3fe0'/%3E%3Cpath d='M16 6c5 6 7 9 7 13a7 7 0 0 1-14 0c0-4 2-7 7-13z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<svg class="hidden" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 4v16h16M8 15l3.5-4 3 2.5L20 8"/></symbol>
+  <symbol id="i-control" viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+  <symbol id="i-wet" viewBox="0 0 24 24"><path d="M12 20v-8m0 0c0-4 2.5-6 7-6 0 4-2.5 6-7 6zm0 2c0-3-2-5-6-5 0 3.5 2 5 6 5zM5 20h14"/></symbol>
+  <symbol id="i-tdsPpm" viewBox="0 0 24 24"><path d="M12 3.5c4 5 6 7.8 6 11a6 6 0 0 1-12 0c0-3.2 2-6 6-11zM9.5 14.5a2.5 2.5 0 0 0 2.5 2.5"/></symbol>
+  <symbol id="i-tempC" viewBox="0 0 24 24"><path d="M10 13.5V6a2 2 0 1 1 4 0v7.5a4 4 0 1 1-4 0zM12 10v7"/></symbol>
+  <symbol id="i-hum" viewBox="0 0 24 24"><path d="M3 9c3-3 6 3 9 0s6 3 9 0M3 15c3-3 6 3 9 0s6 3 9 0"/></symbol>
+</svg>
+<p id="banner" class="banner" hidden></p>
+<p id="announce" class="hidden" role="status"></p>
+<div class="shell">
+  <header class="side"><div class="sideIn">
+    <p class="brand"><svg class="i" aria-hidden="true"><use href="#i-tdsPpm"/></svg>Aqua Regen</p>
+    <nav aria-label="Page sections">
+      <a href="#overview"><svg class="i" aria-hidden="true"><use href="#i-home"/></svg>Overview</a>
+      <a href="#history"><svg class="i" aria-hidden="true"><use href="#i-chart"/></svg>History</a>
+      <a href="#controls"><svg class="i" aria-hidden="true"><use href="#i-control"/></svg>Controls</a>
+      <a href="#log"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg>Log</a>
+    </nav>
+    <button id="account" class="button" type="button">Sign in</button>
+  </div></header>
+
+  <main>
+    <section id="overview" class="panel hero" aria-labelledby="verdictTitle">
+      <p id="link" class="link" data-state="waiting"><span class="dot" aria-hidden="true"></span><span id="linkText">Connecting</span></p>
+      <h1 id="verdictTitle">Connecting</h1>
+      <p id="verdictDetail">Waiting for the first reading.</p>
+      <div class="action">
+        <button type="button" id="pump" class="button primary">Run air pump</button>
+        <div><progress id="pumpLeft" max="720" value="0" aria-label="Pump time left" hidden></progress><p id="block"></p></div>
+      </div>
+    </section>
+
+    <section class="panel hour" aria-labelledby="hourTitle">
+      <h2 id="hourTitle">This hour</h2>
+      <div class="dialBox">
+        <svg id="dial" viewBox="0 0 200 200" aria-hidden="true"></svg>
+        <p class="dialText"><strong id="dialValue"></strong><span id="dialLabel"></span></p>
+      </div>
+      <ul class="key"><li class="kSend">Send readings</li><li class="kPump">Air pump</li><li class="kRest" id="restLabel">Sleep</li></ul>
+    </section>
+
+    <section class="readingsBox" aria-labelledby="readingsTitle">
+      <div class="readingsHead">
+        <h2 id="readingsTitle">Readings</h2>
+        <p id="readingsNote">Choose one to see its history</p>
+        <p id="age" class="age" hidden></p>
+      </div>
+      <div id="readings" class="readings"></div>
+    </section>
+
+    <section id="history" class="panel history" aria-labelledby="historyTitle">
+      <div class="panelHead">
+        <h2 id="historyTitle"></h2>
+        <div class="segmented" role="group" aria-label="Time range">
+          <button type="button" data-hours="6">6 h</button><button type="button" data-hours="24">24 h</button><button type="button" data-hours="168">7 days</button>
+        </div>
+      </div>
+      <div id="chart" class="chart" role="img" tabindex="0"></div>
+    </section>
+
+    <section class="panel week" aria-labelledby="weekTitle">
+      <h2 id="weekTitle">Hours with readings</h2>
+      <p class="note">Out of 24 each day</p>
+      <div id="week" class="weekBars" role="img"></div>
+    </section>
+
+    <section id="controls" class="panel controls" aria-labelledby="controlsTitle">
+      <h2 id="controlsTitle">Controls</h2>
+      <p id="controlsNote" class="note"></p>
+      <div class="row">
+        <div><h3 id="devTitle">Developer mode</h3><p id="devHelp"></p></div>
+        <div class="segmented" role="group" aria-labelledby="devTitle">
+          <button type="button" id="devOff" data-developer="off">Off</button><button type="button" id="devOn" data-developer="on">On</button>
+        </div>
+      </div>
+      <div class="row">
+        <div><h3>Every hour</h3><p>The board wakes, switches its router on and sends these readings. Then the router goes off, the air pump runs for 12 minutes, and the board sleeps.</p></div>
+      </div>
+    </section>
+
+    <section id="log" class="panel log" aria-labelledby="logTitle">
+      <h2 id="logTitle"></h2>
+      <div class="tableWrap" tabindex="0" role="region" aria-labelledby="logTitle">
+        <table><thead><tr><th scope="col">Time</th><th scope="col" id="valueHead"></th></tr></thead><tbody id="rows"></tbody></table>
+      </div>
+      <p id="logEmpty" class="note" hidden></p>
+    </section>
+  </main>
+</div>
+
+<p id="feedback" class="toast" role="status"></p>
+
+<dialog id="signin" aria-labelledby="signinTitle">
+  <form id="signinForm">
+    <h2 id="signinTitle">Sign in</h2>
+    <p>You need an account to run the air pump and use developer mode.</p>
+    <label>Email<input name="email" type="email" autocomplete="username" required></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <p id="signinError" class="error" role="alert"></p>
+    <div class="buttons"><button type="button" id="cancel" class="button">Cancel</button><button class="button solid" type="submit">Sign in</button></div>
+  </form>
+</dialog>
+<noscript>This page needs JavaScript to show live readings.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

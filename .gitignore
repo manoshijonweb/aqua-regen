@@ -1,0 +1,12 @@
+firmware/**/secrets.h
+node_modules/
+.firebase/
+*.log
+build/
+
+# Tools and settings on this computer only
+.claude/
+.impeccable/
+*.bin
+*.elf
+*.map
