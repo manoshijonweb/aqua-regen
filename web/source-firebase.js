@@ -13,6 +13,7 @@ export function createSource(on) {
   onValue(ref(db, `${path}/live`), (s) => on.live(s.val()), (e) => on.problem(`Readings can't be loaded: ${e.message}`));
 
   onValue(ref(db, `${path}/settings`), (s) => on.settings(s.val()), (e) => console.error(e));
+  onValue(ref(db, `${path}/firmware`), (s) => on.firmware(s.val()), (e) => console.error(e));
 
   onAuthStateChanged(auth, async (user) => {
     on.user(user, undefined);

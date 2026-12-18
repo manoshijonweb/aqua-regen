@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readMetric, linkState, segments, niceScale, controlBlock, accountBlock, developerText, ago, duration, verdict } from "../web/model.js";
+import { readMetric, linkState, segments, niceScale, controlBlock, accountBlock, developerText, firmwareText, ago, duration, verdict } from "../web/model.js";
 
 test("missing or bad values are never shown as a number", () => {
   for (const live of [undefined, null, {}, { tempC: null }, { tempC: NaN }]) assert.equal(readMetric("tempC", live).text, "No reading");
@@ -65,3 +65,13 @@ test("developer mode says what the board has really done", () => {
   assert.match(d(true, false, "offline"), /back online/); assert.match(d(false, true, "live"), /Switching off/); assert.match(d(false, false, "asleep"), /^Off/);
 });
 test("durations read naturally", () => { assert.equal(duration(45), "45 s"); assert.equal(duration(720), "12 min"); assert.equal(duration(61), "2 min"); });
+test("firmware row says what is running and what is waiting", () => {
+  const f = (live, offer, link = "live") => firmwareText({ live: { ...full, ...live }, offer, link });
+  assert.match(f({}, null), /hasn't reported/);
+  assert.equal(f({ version: "abc1234" }, { md5: "abc1234ffff" }), "Version abc1234. Up to date.");
+  assert.equal(f({ version: "abc1234" }, null), "Version abc1234. Up to date.");
+  assert.match(f({ version: "abc1234" }, { md5: "def5678aaaa" }), /def5678 is waiting and installs within a minute/);
+  assert.match(f({ version: "abc1234", nextInS: 600 }, { md5: "def5678aaaa" }, "asleep"), /next wake-up/);
+  assert.match(f({ version: "abc1234", update: "Update failed, kept the old firmware" }, { md5: "def5678aaaa" }), /went back to abc1234/);
+  assert.match(f({ version: "abc1234", update: "Update download failed, will retry" }, { md5: "def5678aaaa" }), /didn't finish/);
+});

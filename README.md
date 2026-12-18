@@ -53,14 +53,33 @@ The network must be 2.4 GHz and must not need a browser login page. The ESP32 re
 
 Relay 1 switches the router that gives the ESP32 its internet, so choose **that router's** network.
 
-## 5. Update the firmware over Wi-Fi
+## 5. Update the firmware
 
-After one USB upload of this firmware, later updates can go over Wi-Fi. The board must be awake, and the computer must be on the same network as the board.
+### Over the internet, from anywhere
+
+In PowerShell, in this folder:
+
+```
+powershell -ExecutionPolicy Bypass -File firmware\update-online.ps1
+```
+
+It builds the firmware and uploads it to the database. The board downloads it at its next hourly wake-up, or within a minute if it's awake, then restarts with it. Under **Controls**, the web page shows the version the board runs and whether a new one is waiting.
+
+- It needs Node.js and, once, `npx firebase-tools login` with the Google account that owns the Firebase project.
+- The board reads its hour's sensors and sends them first, then downloads the update (about 1.4 MB of data) before running the pump.
+- **If the new firmware can't reach Firebase,** the board goes back to the previous one by itself and doesn't try that upload again. The page says so. Fix the problem and upload again.
+- The uploaded file contains the passwords from `secrets.h`. The database rules let only the board's account read it.
+
+The board must already run firmware that has this feature. Install it once over Wi-Fi or USB, as below.
+
+### Over Wi-Fi, on the same network
+
+The board must be awake, and the computer must be on the same network as the board.
 
 1. Wake the board in one of two ways:
    - **Developer mode:** sign in to the web page and switch it on. It takes effect at the next hourly wake-up, then keeps the board awake until you switch it off.
    - **EN button:** press it on the board. The board stays awake for 10 minutes.
-2. When the page says **Live**, run this in PowerShell, in this folder:
+2. When the page says **Live**, run:
 
    ```
    powershell -ExecutionPolicy Bypass -File firmware\update-over-wifi.ps1
@@ -69,7 +88,7 @@ After one USB upload of this firmware, later updates can go over Wi-Fi. The boar
    If `aqua-regen.local` isn't found, add the board's address, for example `-Address 192.168.0.143`. The Serial Monitor prints it after `Wi-Fi connected`.
 3. Switch developer mode off so the board can sleep again.
 
-The pump is off during an update. If the update fails, the board keeps the firmware it had.
+The pump is off during an update. If an update fails, the board keeps the firmware it had.
 
 ## Wiring
 
@@ -112,7 +131,7 @@ Open the Serial Monitor at 115200 baud. Each report ends its first line with `ne
 | Stays on `signing in to Firebase` | API key, device email and password |
 | Firebase error mentioning permission | The ESP32 user's `device` role, and that the rules were deployed |
 | The page says the board missed its check | Power to the board, and that the router has internet |
-| `aqua-regen.local` not found, or the update gets no answer | The board is asleep. Do step 5.1 |
+| `aqua-regen.local` not found, or the update gets no answer | The board is asleep. Wake it as in step 5, or use the update over the internet |
 | `INA226: NOT FOUND` | SDA on 26, SCL on 25, 3.3 V and GND |
 
 ## Tests

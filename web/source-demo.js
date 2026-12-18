@@ -29,7 +29,7 @@ export function createSource(on) {
     if (s.relay2 && t - pumpAt >= RUN) s.relay2 = false;
     const r = sample(t), left = s.relay2 ? Math.ceil((RUN - (t - pumpAt)) / 1000) : 0;
     if (s.relay2 && r.mA) { r.mA += 650; r.W = r.busV * r.mA / 1000; }
-    on.live({ ...r, ...s, relay1: awake, inaOk: !q.has("nopower"), sensorPower: true, rssi: -58, pumpLeftS: left,
+    on.live({ ...r, ...s, relay1: awake, inaOk: !q.has("nopower"), sensorPower: true, rssi: -58, version: "3f9c2a1", pumpLeftS: left,
       pumpUntilS: awake ? left : RUN / 1000, nextInS: Math.max(0, Math.round((checked + H - t) / 1000)), uptimeS: Math.round((t - start) / 1000) });
   }
   const wake = () => { awake = true; clearInterval(timer); report(Date.now()); timer = setInterval(() => report(Date.now()), 2000); };
@@ -38,6 +38,7 @@ export function createSource(on) {
     on.connection(true);
     on.user(null);
     on.settings({ developer: false });
+    on.firmware({ md5: "3f9c2a1d0b7e4c5a8f6e2d1c0b9a8f7e" });
     if (awake) wake(); else report(checked);
   });
 

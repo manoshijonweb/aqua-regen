@@ -1,4 +1,4 @@
-import { METRICS, GAP_MS, readMetric, linkState, controlBlock, accountBlock, developerText, verdict, pumpLeft, duration, clock, ago } from "./model.js";
+import { METRICS, GAP_MS, readMetric, linkState, controlBlock, accountBlock, developerText, firmwareText, verdict, pumpLeft, duration, clock, ago } from "./model.js";
 import { createChart, valueText } from "./chart.js";
 import { drawTile, drawHour, drawWeek } from "./tiles.js";
 import { isConfigured } from "./config.js";
@@ -8,7 +8,7 @@ const setText = (id, text) => { if ($(id).textContent !== text) $(id).textConten
 const demo = !isConfigured || new URLSearchParams(location.search).has("demo");
 const ORDER = ["wet", "tdsPpm", "tempC", "hum", "W", "busV", "mA"], BIG = ORDER.slice(0, 4), WEEK_MS = 7 * 24 * 3600000;
 const st = { live: undefined, history: [], historyState: "loading", online: true, everOnline: false, user: null, role: undefined,
-             metric: "tdsPpm", hours: 24, settings: null, rangeSet: false, pending: null, problem: "" };
+             metric: "tdsPpm", hours: 24, settings: null, firmware: null, rangeSet: false, pending: null, problem: "" };
 const tiles = {}, chart = createChart($("chart"));
 let source;
 
@@ -94,6 +94,7 @@ function renderStatus() {
   setText("controlsNote", accountBlock({ user: st.user, role: st.role }) || "");
   const wanted = st.settings?.developer === true;
   setText("devHelp", developerText({ wanted, live, link: l.state }));
+  setText("fwText", firmwareText({ live, offer: st.firmware, link: l.state }));
   for (const [id, pressed] of [["devOff", !wanted], ["devOn", wanted]]) {
     $(id).disabled = !!accountBlock({ user: st.user, role: st.role }) || !st.online;
     $(id).setAttribute("aria-pressed", String(pressed));
@@ -194,6 +195,7 @@ const on = {
     if (!chart.isReading()) renderHistory();
   },
   settings(v) { st.settings = v; renderStatus(); },
+  firmware(v) { st.firmware = v; renderStatus(); },
   historyProblem() { st.historyState = "failed"; renderHistory(); },
   user(user, role) { st.user = user; st.role = role; renderStatus(); },
   problem(text) { st.problem = text; renderStatus(); },

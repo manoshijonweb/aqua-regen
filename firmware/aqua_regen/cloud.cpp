@@ -9,6 +9,11 @@
 #include <ArduinoJson.h>
 #include <FirebaseClient.h>
 #include <esp_wifi.h>
+#include <HTTPClient.h>
+#include <Update.h>
+#include <Preferences.h>
+#include <esp_ota_ops.h>
+#include <mbedtls/base64.h>
 #include <time.h>
 #include <sys/time.h>
 
@@ -19,6 +24,8 @@ static const uint32_t HISTORY_EVERY_MS = 60000;
 static const uint32_t PORTAL_OPEN_MS   = 180000;  // then retry the saved Wi-Fi
 static const uint32_t SAVED_TRY_MS     = 100000;  // long enough for a router to start
 static const uint32_t SETTINGS_EVERY_MS = 5000;
+static const uint32_t UPDATE_CHECK_MS   = 60000;   // while awake; also once on every wake-up
+static const uint32_t UPDATE_MAX_MS     = 600000;  // give up on a download after 10 minutes
 
 // Root certificates shipped with the ESP32 core, used to verify Firebase's identity
 extern const uint8_t caBundleStart[] asm("_binary_x509_crt_bundle_start");
@@ -35,13 +42,20 @@ struct Ack { char id[40]; };
 static QueueHandle_t readingQ, commandQ, ackQ;
 static volatile bool forgetWifi = false, updating = false, netOff = false, setupAllowed = false, setupInUse = false;
 static volatile bool developer = false, liveSent = false, historySent = false, settingsRead = false;
+static volatile bool updateChecked = false, updateWaiting = false, trial = false;
 static const char* volatile status = "starting";
 static char lastCommandId[40] = "";
+static char ownMd5[33] = "", updateNote[48] = "";
+
+// The newest firmware someone uploaded (see firmware/update-online.ps1)
+struct Offer { char md5[33]; uint32_t size, chunks, chunkSize; int64_t ts; };
+static Offer offer;
 
 const char* cloudStatus() { return status; }
 bool cloudUpdating() { return updating; }
 bool cloudDeveloper() { return developer; }
-bool cloudReported() { return liveSent && historySent && settingsRead; }
+bool cloudReported() { return liveSent && historySent && settingsRead && updateChecked; }
+bool cloudTrial() { return trial; }
 void cloudClearReported() { liveSent = false; }
 bool cloudSetupInUse() { return setupInUse; }
 void cloudStop() { netOff = true; }
@@ -164,7 +178,92 @@ static void onSent(AsyncResult& r) {
   onResult(r);
   if (r.isError() || !r.available()) return;
   if (r.uid() == "live") liveSent = true;
+  if (r.uid() == "live" && trial) {        // new firmware reached Firebase: keep it
+    esp_ota_mark_app_valid_cancel_rollback();
+    trial = false;
+    strlcpy(updateNote, "Updated", sizeof updateNote);
+    Serial.println(">> New firmware works, keeping it");
+  }
   if (r.uid() == "history") historySent = true;
+}
+
+// {"md5":"...","size":...,"chunks":...,"chunkSize":...,"ts":...}, or null if nothing was uploaded
+static void onOffer(AsyncResult& r) {
+  onResult(r);
+  if (r.isError() || !r.available()) return;
+  JsonDocument doc;
+  deserializeJson(doc, r.to<RealtimeDatabaseResult>().to<const char*>());
+  const char* md5 = doc["md5"] | "";
+  if (strlen(md5) == 32 && strcmp(md5, ownMd5)) {
+    strlcpy(offer.md5, md5, sizeof offer.md5);
+    offer.size = doc["size"] | 0; offer.chunks = doc["chunks"] | 0; offer.chunkSize = doc["chunkSize"] | 0; offer.ts = doc["ts"] | (int64_t)0;
+    updateWaiting = offer.size && offer.chunks && offer.chunkSize && offer.chunkSize <= 16384;
+  } else if (!*updateNote) strlcpy(updateNote, "Up to date", sizeof updateNote);
+  updateChecked = true;
+}
+
+// Downloads the offered firmware piece by piece and installs it. False if it didn't work.
+static bool download() {
+  if (!Update.begin(offer.size)) { strlcpy(updateNote, "Update too large", sizeof updateNote); return false; }
+  Update.setMD5(offer.md5);                  // a damaged download is refused at the end
+  NetworkClientSecure tls;
+  tls.setCACertBundle(caBundleStart, caBundleEnd - caBundleStart);
+  tls.setHandshakeTimeout(15);
+  HTTPClient http;
+  http.setReuse(true);
+  http.setTimeout(20000);
+  uint8_t* piece = (uint8_t*)malloc(offer.chunkSize);
+  String url = DATABASE_URL;
+  if (url.endsWith("/")) url.remove(url.length() - 1);
+  url += DEVICE_PATH "/firmwareFiles/" + String(offer.md5) + "/";
+  bool ok = piece;
+  uint32_t start = millis();
+  for (uint32_t i = 0; ok && i < offer.chunks; i++) {
+    ok = false;
+    for (int attempt = 0; attempt < 4 && !ok && millis() - start < UPDATE_MAX_MS; attempt++) {
+      if (attempt) { http.end(); vTaskDelay(pdMS_TO_TICKS(2000)); }
+      if (!http.begin(tls, url + i + ".json?auth=" + app.getToken())) continue;
+      int code = http.GET();
+      if (code != 200) { Serial.printf(">> Update download: piece %lu, answer %d\n", (unsigned long)i, code); continue; }
+      String body = http.getString();       // "base64..."
+      size_t n = 0;
+      ok = body.length() > 2 && mbedtls_base64_decode(piece, offer.chunkSize, &n, (const uint8_t*)body.c_str() + 1, body.length() - 2) == 0
+           && Update.write(piece, n) == n;
+    }
+    if (i % 20 == 0 || !ok) Serial.printf(">> Update download: %lu of %lu%s\n", (unsigned long)i + 1, (unsigned long)offer.chunks, ok ? "" : " FAILED");
+  }
+  http.end();
+  free(piece);
+  if (ok && Update.end()) return true;
+  Serial.printf(">> Update not installed: %s\n", Update.errorString());
+  Update.abort();
+  strlcpy(updateNote, "Update download failed, will retry", sizeof updateNote);
+  return false;
+}
+
+static void onCommand(AsyncResult& r);
+
+// One try per upload: if the new firmware fails, the board goes back to this one and doesn't try it again.
+static void installOffer() {
+  updateWaiting = false;
+  Preferences p;
+  p.begin("update");
+  if (p.getLong64("tried", 0) == offer.ts) { strlcpy(updateNote, "Update failed, kept the old firmware", sizeof updateNote); p.end(); return; }
+  updating = true;                           // loop() keeps the pump off and the router on
+  status = "downloading new firmware";
+  Serial.printf(">> Downloading new firmware %.7s (%lu bytes)\n", offer.md5, (unsigned long)offer.size);
+  streamClient.stopAsync(true);             // frees memory; commands can't run during an update anyway
+  streamSsl.stop();
+  if (download()) {
+    p.putLong64("tried", offer.ts);
+    p.end();
+    Serial.println(">> New firmware installed, restarting");
+    vTaskDelay(pdMS_TO_TICKS(300));
+    ESP.restart();
+  }
+  p.end();
+  updating = false;
+  db.get(streamClient, DEVICE_PATH "/command", onCommand, true, "command");
 }
 
 // {"developer":true,...}, or null if the switch has never been used
@@ -215,6 +314,8 @@ static String toJson(const Reading& r, bool live, const char* ackId) {
     d["sensorPower"] = r.sensorPower;
     d["pumpLeftS"] = r.pumpLeftS;
     d["firmware"] = __DATE__ " " __TIME__;
+    d["version"] = String(ownMd5).substring(0, 7);
+    if (*updateNote) d["update"] = (const char*)updateNote;
     d["rssi"] = WiFi.RSSI();
     d["uptimeS"] = millis() / 1000;
     if (*ackId) d["ackId"] = ackId;
@@ -224,6 +325,7 @@ static String toJson(const Reading& r, bool live, const char* ackId) {
 }
 
 static void cloudTask(void*) {
+  strlcpy(ownMd5, ESP.getSketchMD5().c_str(), sizeof ownMd5);
   if (!connectWifi()) stayOff();
   configTime(0, 0, "pool.ntp.org", "time.google.com");
   startOta();
@@ -247,7 +349,8 @@ static void cloudTask(void*) {
   db.get(streamClient, DEVICE_PATH "/command", onCommand, true, "command");
 
   Ack ack = {""};
-  uint32_t lastHistory = millis() - HISTORY_EVERY_MS, lastSettings = millis() - SETTINGS_EVERY_MS, offlineSince = 0;
+  uint32_t lastHistory = millis() - HISTORY_EVERY_MS, lastSettings = millis() - SETTINGS_EVERY_MS, lastOffer = 0, offlineSince = 0;
+  bool offerAsked = false;
   for (;;) {
     if (netOff) stayOff();
     handleForget();
@@ -265,6 +368,12 @@ static void cloudTask(void*) {
         lastSettings = millis();
         db.get(client, DEVICE_PATH "/settings", onSettings, false, "settings");
       }
+      if (app.ready() && client.taskCount() < 3 && (!offerAsked || millis() - lastOffer >= UPDATE_CHECK_MS)) {
+        offerAsked = true;
+        lastOffer = millis();
+        db.get(client, DEVICE_PATH "/firmware", onOffer, false, "firmware");
+      }
+      if (updateWaiting && liveSent) installOffer();   // this hour's readings are sent first
       Reading r;
       // Skip readings while earlier ones are still waiting, so old data can't pile up
       if (app.ready() && client.taskCount() < 3 && xQueueReceive(readingQ, &r, 0) == pdTRUE) {
@@ -281,6 +390,9 @@ static void cloudTask(void*) {
 
 void cloudBegin(bool allowSetup) {
   setupAllowed = allowSetup;
+  esp_ota_img_states_t state;
+  trial = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY;
+  if (trial) Serial.println(">> Trying new firmware: it is kept once it reaches Firebase");
   readingQ = xQueueCreate(1, sizeof(Reading));
   commandQ = xQueueCreate(4, sizeof(CloudCommand));
   ackQ     = xQueueCreate(1, sizeof(Ack));

@@ -46,3 +46,13 @@ test("anyone sees the developer switch, only an operator sets it", async () => {
 test("nobody can give themselves a role", async () => {
   for (const [db, uid] of [[stranger, "who"], [operator, "op"]]) await assertFails(set(ref(db, `roles/${uid}`), "device"));
 });
+test("anyone sees which firmware is offered; only the board downloads it; nobody writes either", async () => {
+  await env.withSecurityRulesDisabled((c) => set(ref(c.database(), `${P}/firmwareFiles/abc`), ["AAAA"]));
+  await assertSucceeds(get(ref(anon, `${P}/firmware`)));
+  await assertSucceeds(get(ref(device, `${P}/firmwareFiles/abc/0`)));
+  for (const db of [anon, stranger, operator]) await assertFails(get(ref(db, `${P}/firmwareFiles/abc/0`)));
+  for (const db of [anon, stranger, operator, device]) {
+    await assertFails(set(ref(db, `${P}/firmware`), { md5: "x" }));
+    await assertFails(set(ref(db, `${P}/firmwareFiles/abc`), ["BBBB"]));
+  }
+});

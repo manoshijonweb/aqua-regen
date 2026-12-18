@@ -25,4 +25,5 @@ bool cloudReported();                            // readings, history and the sw
 void cloudClearReported();                       // ask for a new confirmation
 bool cloudSetupInUse();                          // a phone is on the setup hotspot
 void cloudStop();                                // Wi-Fi off until the next wake-up
-bool cloudUpdating();                            // true while new firmware arrives over Wi-Fi
+bool cloudUpdating();                            // true while new firmware arrives
+bool cloudTrial();                               // running new firmware that hasn't proved itself yet

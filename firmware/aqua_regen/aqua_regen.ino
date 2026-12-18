@@ -7,6 +7,7 @@
   developer mode is on (the switch on the web page). Wi-Fi updates need it awake.
 
   Wi-Fi: on first start join the "AquaRegen-Setup" hotspot on your phone.
+  Updates: firmware/update-online.ps1 from anywhere; the board installs it when it wakes.
 
   Commands (type + Enter, 115200 baud, only while awake):
     2 air pump on/off   1 router relay on/off   0 both relays off
@@ -17,6 +18,7 @@
 #include <Wire.h>
 #include <esp_timer.h>
 #include <esp_sleep.h>
+#include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <driver/gpio.h>
 #include "DHT.h"
@@ -48,6 +50,9 @@ ctl::Controller control;
 bool inaOk = false, shownRouter = false, shownPump = false;
 uint32_t n = 0, lastRead = 0, lastInaTry = 0;
 esp_timer_handle_t pumpCutoff;
+
+// New firmware must prove itself (reach Firebase) before it is kept. See cloud.cpp.
+extern "C" bool verifyRollbackLater() { return true; }
 
 // Second, independent pump limit: fires even if loop() is stuck
 void cutPump(void*) { digitalWrite(RELAY2_PIN, RELAY_OFF); }
@@ -206,6 +211,11 @@ void setup() {
 
 // Everything off until the next hour. The board restarts from setup() when it wakes.
 void goToSleep(uint32_t ms) {
+  if (cloudTrial()) {   // new firmware never reached Firebase: go back to the old one
+    Serial.println(">> New firmware didn't get online, going back to the previous one");
+    Serial.flush();
+    esp_ota_mark_app_invalid_rollback_and_reboot();
+  }
   Serial.printf(">> Sleeping for %lu minutes\n", (unsigned long)(ms / 60000));
   Serial.flush();
   disableLoopWDT();

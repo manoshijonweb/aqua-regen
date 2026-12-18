@@ -103,12 +103,24 @@ export function accountBlock({ user, role }) {
 
 export function developerText({ wanted, live, link }) {
   const on = link === "live" && live?.developer === true;
-  if (wanted && on) return "On. The board stays awake for updates and live readings. Switch it off when you're done.";
+  if (wanted && on) return "On. The board stays awake with live readings. Switch it off when you're done.";
   if (wanted && link === "live") return "Switching on.";
   if (wanted && link === "asleep") return `Switches on at the next wake-up, at about ${clock(wakeAt(live))}. To wake the board now, press its EN button.`;
   if (wanted) return "Switches on when the ESP32 is back online.";
   if (on) return "Switching off. The board will sleep in a minute or two.";
-  return "Off. The board sleeps between hourly checks. Switch it on before sending an update.";
+  return "Off. The board sleeps between hourly checks.";
+}
+
+// Which firmware the board runs, and whether an uploaded one is waiting for it
+export function firmwareText({ live, offer, link }) {
+  const running = typeof live?.version === "string" ? live.version : null;
+  if (!running) return "The board hasn't reported a version. It needs this firmware once over Wi-Fi or USB before it can update over the internet.";
+  const waiting = typeof offer?.md5 === "string" && !offer.md5.startsWith(running) ? offer.md5.slice(0, 7) : null;
+  if (!waiting) return `Version ${running}. Up to date.`;
+  if (live.update === "Update failed, kept the old firmware") return `Version ${waiting} didn't get online, so the board went back to ${running}. Upload a fixed version.`;
+  const when = link === "asleep" ? `at its next wake-up, at about ${clock(wakeAt(live))}` : link === "live" ? "within a minute" : "when it's back online";
+  const retry = live.update === "Update download failed, will retry" ? " The last download didn't finish." : "";
+  return `Version ${running}. Version ${waiting} is waiting and installs ${when}.${retry}`;
 }
 
 // The one-line answer to "is all well?". No reading is judged good or bad:

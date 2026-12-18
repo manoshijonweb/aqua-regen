@@ -26,6 +26,14 @@
           "uid": { ".validate": "newData.val() === auth.uid" },
           "$other": { ".validate": false }
         },
+        "firmware": {
+          ".read": true,
+          ".write": false
+        },
+        "firmwareFiles": {
+          ".read": "auth != null && root.child('roles').child(auth.uid).val() === 'device'",
+          ".write": false
+        },
         "settings": {
           ".read": true,
           ".write": "auth != null && root.child('roles').child(auth.uid).val() === 'operator'",
