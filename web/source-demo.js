@@ -1,7 +1,7 @@
 // Made-up readings, so the page can be tried without Firebase or the ESP32.
 // Add ?demo=1 to the address: the board is asleep between hourly checks.
 // &awake=1 shows it awake, &pumping=1 in its pump run, &offline=1 after a missed check, &updating=1 installing firmware,
-// &nopower=1 without the current sensor, &nosensors=1 without the water sensors' 5 V, &restarts=1 after repeated power losses, &busy=1 with a week of minute readings.
+// &nopower=1 without the current sensor, &nosensors=1 without the water sensors' 5 V, &restarts=1 after repeated power losses, &busy=1 with a week of minute readings, &drop=1 with a short loss of connection.
 export function createSource(on) {
   const q = new URLSearchParams(location.search), start = Date.now(), MIN = 60000, H = 60 * MIN;
   const wave = (t, period, size) => size * Math.sin(t / period);
@@ -40,6 +40,7 @@ export function createSource(on) {
     on.settings(settings);
     on.firmware({ md5: q.has("updating") ? "9d41b07c0b7e4c5a8f6e2d1c0b9a8f7e" : "3f9c2a1d0b7e4c5a8f6e2d1c0b9a8f7e" });
     if (awake) wake(); else report(checked);
+    if (q.has("drop")) { setTimeout(() => on.connection(false), 1500); setTimeout(() => on.connection(true), 4500); }
   });
 
   return {

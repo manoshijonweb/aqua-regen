@@ -1,0 +1,21 @@
+{
+  "name": "Aqua Regen",
+  "short_name": "Aqua Regen",
+  "description": "Live readings from the Aqua Regen sensors and air pump.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#edf1f7",
+  "theme_color": "#edf1f7",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Air pump", "url": "/#pump" },
+    { "name": "History", "url": "/#history" }
+  ]
+}

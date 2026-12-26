@@ -1,8 +1,8 @@
 # Aqua Regen live
 
-An ESP32 wakes every hour, sends its sensor readings to Firebase, runs an air pump for 12 minutes to add air to the water, and goes back to sleep. A web page shows the readings. Approved people can run the pump while the board is awake, change how long it runs and how often the board checks, and switch on developer mode for updates.
+An ESP32 wakes every hour, sends its sensor readings to Firebase, runs an air pump for 12 minutes to add air to the water, and goes back to sleep. A web app shows the readings on phones and laptops. Approved people can run the pump while the board is awake, change how long it runs and how often the board checks, and switch on developer mode for updates.
 
-To try the page before setting anything up, run `npx serve web` in this folder and open the address it prints. It shows made-up demo readings until Firebase is configured.
+To try the app before setting anything up, run `npx serve web` in this folder and open the address it prints. It shows made-up demo readings until Firebase is configured.
 
 ## 1. Set up Firebase
 
@@ -23,7 +23,7 @@ In the [Firebase console](https://console.firebase.google.com):
 
 Anyone with the link can view readings. Only users marked `operator` can use the controls.
 
-## 2. Publish the database rules and web page
+## 2. Publish the database rules and web app
 
 In a terminal in this folder:
 
@@ -33,6 +33,15 @@ npx firebase-tools deploy --only database,hosting --project YOUR_PROJECT_ID
 ```
 
 The last line printed is your web address.
+
+### Put it on your phone or laptop
+
+It works in any browser. Installed, it opens full screen with its own icon:
+
+- **Android, or Chrome and Edge on a laptop:** open the web address, go to **Board > Install this app** and choose **Install**.
+- **iPhone or iPad:** open it in Safari, then choose **Share > Add to Home Screen**.
+
+Without internet it still opens and shows the last values it received, in grey. New versions arrive by themselves.
 
 ## 3. Upload the firmware
 
@@ -63,12 +72,12 @@ In PowerShell, in this folder:
 powershell -ExecutionPolicy Bypass -File firmware\update-online.ps1
 ```
 
-It builds the firmware and uploads it to the database. The board downloads it at its next wake-up, or within a minute if it's awake, then restarts with it. Under **Board**, the web page shows the version the board runs and whether a new one is waiting.
+It builds the firmware and uploads it to the database. The board downloads it at its next wake-up, or within a minute if it's awake, then restarts with it. The **Board** screen shows the version the board runs and whether a new one is waiting.
 
 - It needs Node.js and, once, `npx firebase-tools login` with the Google account that owns the Firebase project.
 - The board reads its sensors and sends them first, then downloads the update (about 1.4 MB of data) before running the pump.
-- **If the new firmware can't reach Firebase,** the board goes back to the previous one by itself and doesn't try that upload again. The page says so. Fix the problem and upload again.
-- **If the board loses power during the download,** it tries again when it restarts. After three interrupted downloads it stops trying that upload, and the page says the board kept restarting. If its power is unreliable, update over Wi-Fi instead.
+- **If the new firmware can't reach Firebase,** the board goes back to the previous one by itself and doesn't try that upload again. The app says so. Fix the problem and upload again.
+- **If the board loses power during the download,** it tries again when it restarts. After three interrupted downloads it stops trying that upload, and the app says the board kept restarting. If its power is unreliable, update over Wi-Fi instead.
 - The uploaded file contains the passwords from `secrets.h`. The database rules let only the board's account read it.
 
 The board must already run firmware that has this feature. Install it once over Wi-Fi or USB, as below.
@@ -78,9 +87,9 @@ The board must already run firmware that has this feature. Install it once over 
 The board must be awake, and the computer must be on the same network as the board.
 
 1. Wake the board in one of two ways:
-   - **Developer mode:** sign in to the web page and switch it on. It takes effect at the next wake-up, then keeps the board awake until you switch it off.
+   - **Developer mode:** sign in to the web app and switch it on under **Board**. It takes effect at the next wake-up, then keeps the board awake until you switch it off.
    - **EN button:** press it on the board. The board stays awake for 10 minutes.
-2. When the page says **Live**, run:
+2. When the app says **Live**, run:
 
    ```
    powershell -ExecutionPolicy Bypass -File firmware\update-over-wifi.ps1
@@ -111,7 +120,7 @@ The pump is off during an update. If an update fails, the board keeps the firmwa
 3. The router goes off and the air pump runs for 12 minutes.
 4. The board sleeps until one hour after it last woke.
 
-Signed-in operators can change both times under **Settings** on the web page:
+Signed-in operators can change both times on the **Air pump** screen:
 
 | Setting | Choices | Normal |
 |---|---|---|
@@ -122,7 +131,7 @@ The board picks up a change within seconds if it's awake, or at its next wake-up
 
 - **After power-on or EN,** the board stays awake for 10 minutes.
 - **In developer mode,** the board and router stay on, and the pump still runs at each check.
-- **The pump button** on the page works only while the board is awake. The pump never runs longer than 15 minutes at a time.
+- **The pump button** in the app works only while the board is awake. The pump never runs longer than 15 minutes at a time.
 - **After a crash or a drop in power,** the board skips one pump run.
 - Web commands older than 15 seconds are ignored.
 
@@ -140,12 +149,18 @@ Open the Serial Monitor at 115200 baud. Each report ends its first line with `ne
 | `Firebase details missing` | Fill in `secrets.h` and upload again |
 | Stays on `signing in to Firebase` | API key, device email and password |
 | Firebase error mentioning permission | The ESP32 user's `device` role, and that the rules were deployed |
-| The page says the board missed its check | Power to the board, and that the router has internet |
+| The app says the board missed its check | Power to the board, and that the router has internet |
 | `aqua-regen.local` not found, or the update gets no answer | The board is asleep. Wake it as in step 5, or use the update over the internet |
 | Soil moisture says "Wet" while its probe is dry | 5 V and GND to the soil and TDS sensors, and the transistor switch on 27. Without power the soil sensor looks wet |
 | Dissolved solids says "No reading" | The TDS signal wire on 32 and the probe's plug |
-| The page says the board keeps restarting | A stronger 5 V supply or another cable. Restarts from installing firmware aren't counted |
+| The app says the board keeps restarting | A stronger 5 V supply or another cable. Restarts from installing firmware aren't counted |
 | `INA226: NOT FOUND` | SDA on 26, SCL on 25, 3.3 V and GND |
+
+## The web app's files
+
+Everything is in `web/`: plain HTML, CSS and JavaScript, with no build step. When you add a file there, also add it to the list at the top of `web/sw.js` so it works offline; a test checks this. The font is [Geist](https://github.com/vercel/geist-font), used under the SIL Open Font License.
+
+To see it with made-up readings, add `?demo=1` to the address. `web/source-demo.js` lists the states you can show.
 
 ## Tests
 

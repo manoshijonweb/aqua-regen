@@ -6,11 +6,11 @@ const DAY_MS = 86400000;
 
 // span: the smallest range a chart may show, so sensor noise never looks like a swing
 export const METRICS = {
-  tempC:  { name: "Air temperature", unit: "°C",  digits: 1, min: 0, span: 4 },
-  hum:    { name: "Humidity",        unit: "%",   digits: 0, min: 0, span: 20 },
-  wet:    { name: "Soil moisture",   unit: "",    digits: 0, min: 0, span: 1 },
-  tdsPpm: { name: "Dissolved solids", unit: "ppm", digits: 0, min: 0, span: 40 },
-  mA:     { name: "Current",         unit: "mA",  digits: 0, min: 0, span: 60 },
+  tempC:  { name: "Air temperature", short: "Air", unit: "°C",  digits: 1, min: 0, span: 4 },
+  hum:    { name: "Humidity",        short: "Humidity", unit: "%",   digits: 0, min: 0, span: 20 },
+  wet:    { name: "Soil moisture",   short: "Soil", unit: "",    digits: 0, min: 0, span: 1 },
+  tdsPpm: { name: "Dissolved solids", short: "Solids", unit: "ppm", digits: 0, min: 0, span: 40 },
+  mA:     { name: "Current",         short: "Current", unit: "mA",  digits: 0, min: 0, span: 60 },
 };
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
@@ -30,6 +30,8 @@ export function readMetric(key, live) {
   return { ok: true, text: rounded(v, m.digits), unit: m.unit };
 }
 
+export const valueText = (key, v) => key === "wet" ? (v ? "Wet" : "Dry") : `${rounded(v, METRICS[key].digits)} ${METRICS[key].unit}`;
+
 const num = (v) => isNum(v) ? v : 0;
 export const clock = (ts) => new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 export const duration = (s) => s < 60 ? `${s} s` : `${Math.ceil(s / 60)} min`;
@@ -45,16 +47,16 @@ export const everyText = (cycleMin) => cycleMin === 60 ? "every hour" : cycleMin
 export const gapMs = (live) => Math.max(90, planOf(live).cycleMin * 1.5) * 60000;
 
 export function linkState({ live, now, browserOnline }) {
-  if (!browserOnline) return { state: "offline", text: "This page has lost its connection. Reconnecting." };
+  if (!browserOnline) return { state: "offline", text: "This app has lost its connection. Reconnecting." };
   if (live === undefined) return { state: "waiting", text: "Connecting" };
-  if (!live || !isNum(live.ts)) return { state: "offline", text: "No readings received from the ESP32 yet" };
+  if (!live || !isNum(live.ts)) return { state: "offline", text: "No readings received from the board yet" };
   const age = now - live.ts, wake = wakeAt(live);
   if (age <= OFFLINE_AFTER_MS) return { state: "live", text: "Live" };
   if (live.update === "Installing" && age < UPDATE_MAX_MS) return { state: "updating", text: "Installing new firmware" };
   if (wake !== null && now <= wake + WAKE_GRACE_MS) {
     return { state: "asleep", text: now < wake ? `Asleep until about ${clock(wake)}` : "Waking up" };
   }
-  return { state: "offline", text: `ESP32 offline. Last reading ${ago(age)}` };
+  return { state: "offline", text: `Offline. Last reading ${ago(age)}` };
 }
 
 export function ago(ms) {
@@ -79,17 +81,18 @@ export function segments(points, key, gap = 5400000) {
   return out;
 }
 
-// At most one point per stretch of time, so a week of minute readings stays quick to draw.
-// Each one kept is a real reading (the middle one of its stretch), and the newest always stays.
+// At most two points per stretch of time, so a week of minute readings stays quick to draw.
+// They are its lowest and highest readings, so no peak or dip is lost, and the newest always stays.
 export function thin(run, every) {
   if (run.length < 3) return run;
   const out = [], newest = run[run.length - 1];
   for (let i = 0; i < run.length;) {
     const slot = Math.floor(run[i].ts / every), group = [];
     while (i < run.length && Math.floor(run[i].ts / every) === slot) group.push(run[i++]);
-    out.push(group.sort((a, b) => a.v - b.v)[group.length >> 1]);
+    const low = group.reduce((a, b) => b.v < a.v ? b : a), high = group.reduce((a, b) => b.v > a.v ? b : a);
+    out.push(...(low === high ? [low] : low.ts < high.ts ? [low, high] : [high, low]));
   }
-  if (out[out.length - 1] !== newest) out[out.length - 1] = newest;
+  if (out[out.length - 1] !== newest) out.push(newest);
   return out;
 }
 
@@ -113,7 +116,7 @@ export function niceScale(min, max, floor, span = 2) {
 // Why the pump button can't be used, or null if it can.
 export function controlBlock({ user, role, link }) {
   return accountBlock({ user, role }) ?? (link === "live" ? null
-    : link === "asleep" ? "The pump button works while the board is awake." : link === "updating" ? "The board is installing new firmware." : "The pump button is off until the ESP32 is back online.");
+    : link === "asleep" ? "The pump button works while the board is awake." : link === "updating" ? "The board is installing new firmware." : "The pump button is off until the board is back online.");
 }
 
 // Developer mode can be switched at any time: the board reads the switch when it wakes.
@@ -124,12 +127,12 @@ export function accountBlock({ user, role }) {
   return null;
 }
 
-export function developerText({ wanted, live, link }) {
+export function developerText({ wanted, live, link, locked }) {
   const on = link === "live" && live?.developer === true;
-  if (wanted && on) return "On. The board stays awake with live readings. Switch it off when you're done.";
+  if (wanted && on) return `On. The board stays awake with live readings.${locked ? "" : " Switch it off when you're done."}`;
   if (wanted && link === "live") return "Switching on.";
   if (wanted && link === "asleep") return `Switches on at the next wake-up, at about ${clock(wakeAt(live))}. To wake the board now, press its EN button.`;
-  if (wanted) return "Switches on when the ESP32 is back online.";
+  if (wanted) return live?.developer === true ? "On when the board was last seen." : "Switches on when the board is back online.";
   if (on) return "Switching off. The board will sleep in a minute or two.";
   return "Off. The board sleeps between checks.";
 }
@@ -186,20 +189,53 @@ export function cycleParts(live, now) {
   return { from, next, at: place(now), pumpFrom: place(end - pumpMin * 60000), pumpTo: place(end) };
 }
 
+// The middle of the dial: what happens next, or why it isn't known
+export function dialText({ live, link, now }) {
+  if (link === "waiting") return { big: "", small: "Connecting" };
+  if (link === "updating") return { big: "Updating", small: "Pump is off" };
+  if (link === "offline") return { big: "Offline", small: "Pump state not known" };
+  const awake = link === "live", left = awake ? pumpLeft(live, now) : Math.round((pumpEnd(live) - now) / 1000);
+  if (awake ? live.relay2 === true : left > 0) return { big: duration(left), small: "left to run" };
+  if (!isNum(live.nextInS)) return { big: "Off", small: "" };
+  const next = Math.round((live.ts - now) / 1000 + live.nextInS);
+  return next > 0 ? { big: duration(next), small: "to next check" } : { big: "Due", small: "next check" };
+}
+
+// The numbers under a chart. No average: readings come every minute while the board is awake and
+// hourly while it sleeps, so an average would lean towards the awake hours.
+export function facts(history, key, from, to) {
+  const p = history.filter((q) => q.ts >= from && q.ts <= to && (key === "wet" ? typeof q.wet === "boolean" : isNum(q[key])));
+  if (!p.length) return [];
+  const last = p.at(-1), fact = (label, q) => ({ label, value: valueText(key, q[key]), ts: q.ts });
+  if (key !== "wet") {
+    const by = (better) => p.reduce((a, b) => better(b[key], a[key]) ? b : a);
+    return [fact("Lowest", by((a, b) => a < b)), fact("Highest", by((a, b) => a > b)), fact("Latest", last)];
+  }
+  const turns = p.filter((q, i) => i && q.wet !== p[i - 1].wet);
+  return [{ label: "Latest", value: valueText(key, last.wet), ts: turns.at(-1)?.ts ?? null }, { label: "Changes", value: String(turns.length), ts: null }];
+}
+
+// Open on a period that has readings in it, so a new setup doesn't start with an empty chart
+export function defaultHours(history, now) {
+  const age = history.map((p) => (now - p.ts) / 3600000);
+  return !age.length || age.some((h) => h > 6 && h <= 24) ? 24 : age.some((h) => h <= 6) ? 6 : 168;
+}
+
 // The one-line answer to "is all well?". No reading is judged good or bad:
 // no target ranges have been set. "Well" means every sensor and the schedule are working.
-export function verdict({ live, link, now, restarts = 0 }) {
+export function verdict({ live, link, now, restarts = 0, online = true }) {
+  if (!online) return { title: "You're offline", detail: isNum(live?.ts) ? "Check this device's internet. The values shown are the last ones received." : "Check this device's internet." };
   if (link === "waiting") return { title: "Connecting", detail: "Waiting for the first reading." };
   if (link === "updating") return { title: "Updating the board", detail: "New firmware is being installed. Readings come back in a few minutes." };
   if (link === "offline") {
     const heard = isNum(live?.ts), wake = heard ? wakeAt(live) : null;
     return { title: "No new readings", detail: wake && now > wake ? `The board missed its check at about ${clock(wake)}. Check its power and internet.`
-      : heard ? "The values below are the last ones received." : "Check that the ESP32 has power and Wi-Fi." };
+      : heard ? "The values below are the last ones received." : "Check that the board has power and Wi-Fi." };
   }
   const silent = [];
   if (live.sensorPower !== false) {
     if (typeof live.wet !== "boolean") silent.push("soil sensor");
-    if (!isNum(live.tdsPpm)) silent.push("water sensor");
+    if (!isNum(live.tdsPpm)) silent.push("dissolved solids sensor");
   }
   if (!isNum(live.tempC) || !isNum(live.hum)) silent.push("air sensor");
   if (!isNum(live.mA)) silent.push("current sensor");
@@ -208,13 +244,13 @@ export function verdict({ live, link, now, restarts = 0 }) {
     : `The ${silent.slice(0, -1).join(", ")} and ${silent.at(-1)} aren't sending readings.`;
 
   const asleep = link === "asleep", wake = wakeAt(live);
-  const next = asleep ? (now < wake ? `The next check is at about ${clock(wake)}.` : "The next check is due now.")
-    : live.developer ? "Developer mode is on, so the board isn't sleeping." : "The board is awake.";
+  const next = !asleep && live.relay2 ? `The air pump stops in ${duration(pumpLeft(live, now))}.`
+    : asleep && now < pumpEnd(live) ? `The air pump should be running until about ${clock(pumpEnd(live))}.`
+    : asleep ? (now < wake ? `The next check is at about ${clock(wake)}.` : "The next check is due now.")
+    : live.developer ? "Developer mode is on." : "The board is awake.";
   const say = (title, ...parts) => ({ title, detail: parts.filter(Boolean).join(" ") });
 
-  if (!asleep && live.relay2) return say("Air pump running", `The air pump stops in ${duration(pumpLeft(live, now))}.`, missing);
-  if (asleep && now < pumpEnd(live)) return say("Air pump running", `The air pump should be running until about ${clock(pumpEnd(live))}.`, missing);
-  if (live.sensorPower === false) return say("Water sensors are off", "Sensor power is switched off on the ESP32.", missing);
+  if (live.sensorPower === false) return say("Water sensors are off", "Sensor power is switched off on the board.", missing);
   if (missing) return say(silent.length === 1 ? "One sensor is silent" : "Some sensors are silent", missing, next);
   if (restarts >= MANY_RESTARTS) return say("The board keeps restarting", `Every sensor is working, but it restarted ${restarts} times in the last 24 hours.`, next);
   return say("All is well", asleep ? `Every sensor reported at ${clock(live.ts)}.` : "Every sensor is reporting.", next);

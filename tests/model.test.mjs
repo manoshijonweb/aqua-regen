@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { METRICS, readMetric, linkState, segments, niceScale, controlBlock, accountBlock, developerText, firmwareText, ago, duration, verdict, planOf, gapMs, everyText, thin, restarts, checks, settingText, cycleParts } from "../web/model.js";
+import { METRICS, readMetric, linkState, segments, niceScale, controlBlock, accountBlock, developerText, firmwareText, ago, duration, verdict, planOf, gapMs, everyText, thin, restarts, checks, settingText, cycleParts, dialText, facts, defaultHours } from "../web/model.js";
 
 test("missing or bad values are never shown as a number", () => {
   for (const live of [undefined, null, {}, { tempC: null }, { tempC: NaN }]) assert.equal(readMetric("tempC", live).text, "No reading");
@@ -57,7 +57,10 @@ test("the verdict never overclaims", () => {
   assert.equal(v({ mA: undefined, tempC: undefined }).title, "Some sensors are silent"); assert.match(v({ mA: undefined, tempC: undefined }).detail, /air sensor and current sensor aren't/);
   assert.equal(v({ sensorPower: false, wet: undefined, tdsPpm: undefined }).title, "Water sensors are off");
   assert.match(v({ relay2: true, pumpLeftS: 602 }, "live", 2000).detail, /stops in 10 min/);
-  assert.equal(v({}, "asleep", 60000).title, "Air pump running"); assert.match(v({}, "asleep", 60000).detail, /should be running/);   // planned, not confirmed
+  assert.equal(v({}, "asleep", 60000).title, "All is well"); assert.match(v({}, "asleep", 60000).detail, /should be running/);   // planned, not confirmed
+  // The pump runs for a good part of every cycle, and must not hide a silent sensor
+  assert.equal(v({ relay2: true, pumpLeftS: 602 }).title, "All is well"); assert.equal(v({ relay2: true, pumpLeftS: 602, mA: undefined }).title, "One sensor is silent");
+  assert.match(v({ tdsPpm: undefined }).detail, /dissolved solids sensor isn't/);   // the same name as its row
   assert.equal(v({}, "asleep", 800000).title, "All is well"); assert.match(v({}, "asleep", 800000).detail, /next check is at about/);
   assert.match(v({}, "asleep", 3100000).detail, /due now/); assert.match(v({}, "offline", H * 2).detail, /missed its check/);
   assert.equal(v({}, "offline").title, "No new readings"); assert.equal(v(undefined, "waiting").title, "Connecting");
@@ -66,6 +69,8 @@ test("developer mode says what the board has really done", () => {
   const d = (wanted, developer, link) => developerText({ wanted, live: { ...full, developer }, link });
   assert.match(d(true, true, "live"), /^On/); assert.match(d(true, false, "asleep"), /next wake-up/); assert.match(d(true, false, "live"), /Switching on/);
   assert.match(d(true, false, "offline"), /back online/); assert.match(d(false, true, "live"), /Switching off/); assert.match(d(false, false, "asleep"), /^Off/);
+  assert.match(d(true, true, "offline"), /^On when the board was last seen/);   // it is on already, not about to be
+  assert.doesNotMatch(developerText({ wanted: true, live: { ...full, developer: true }, link: "live", locked: true }), /Switch it off/);
 });
 test("durations read naturally", () => { assert.equal(duration(45), "45 s"); assert.equal(duration(720), "12 min"); assert.equal(duration(61), "2 min"); });
 test("firmware row says what is running and what is waiting", () => {
@@ -106,7 +111,7 @@ test("the cycle bar places the pump run and now", () => {
 });
 test("long histories are thinned to real readings, gaps kept", () => {
   const run = Array.from({ length: 1000 }, (_, i) => ({ ts: i * 60000, v: i % 7 })), t = thin(run, 30 * 60000);
-  assert.ok(t.length <= 35 && t.every((p) => run.includes(p))); assert.equal(t.at(-1), run.at(-1));
+  assert.ok(t.length <= 70 && t.every((p) => run.includes(p))); assert.equal(t.at(-1), run.at(-1));
   const few = [{ ts: 0, v: 1 }, { ts: H, v: 2 }]; assert.deepEqual(thin(few, 1000), few);
 });
 test("restarts are counted over one day and change the verdict", () => {
@@ -128,4 +133,67 @@ test("a wet soil sensor shows as wet even when dissolved solids has no signal", 
   assert.equal(rest.length, 0);
   assert.match(c, /no signal \(0 mV\).*Wet while its probe is dry.*5 V/);
   assert.doesNotMatch(checks({ live: { ...live, wet: false, tdsMv: 290 } })[0], /5 V/);
+});
+
+test("the middle of the dial says what happens next", () => {
+  const live = { ts: 0, relay2: false, nextInS: 2040, pumpUntilS: 0, pumpLeftS: 0 }, at = (link, x = {}, now = 0) => dialText({ live: { ...live, ...x }, link, now });
+  assert.deepEqual(at("asleep"), { big: "34 min", small: "to next check" });
+  assert.deepEqual(at("live", { relay2: true, pumpLeftS: 540 }, 1000), { big: "9 min", small: "left to run" });
+  assert.deepEqual(at("asleep", { pumpUntilS: 720 }, 120000), { big: "10 min", small: "left to run" });
+  assert.deepEqual(at("asleep", {}, 2100000), { big: "Due", small: "next check" });
+  assert.deepEqual(at("offline"), { big: "Offline", small: "Pump state not known" });
+  assert.equal(at("updating").big, "Updating");
+  assert.equal(at("live", { nextInS: undefined }).big, "Off");
+  assert.equal(dialText({ live: undefined, link: "waiting", now: 0 }).small, "Connecting");
+});
+
+test("the facts under a chart come from every saved reading", () => {
+  const h = [[1, 20], [2, 18.5], [3, 25], [4, 22]].map(([ts, tempC]) => ({ ts, tempC }));
+  const f = facts(h, "tempC", 0, 10);
+  assert.deepEqual(f.map((x) => [x.label, x.value, x.ts]), [["Lowest", "18.5 °C", 2], ["Highest", "25.0 °C", 3], ["Latest", "22.0 °C", 4]]);
+  assert.deepEqual(facts(h, "tempC", 3, 10).map((x) => x.ts), [4, 3, 4]);   // only what is in the period
+  assert.deepEqual(facts(h, "hum", 0, 10), []);
+  const wet = facts([[1, true], [2, false], [3, true], [4, true]].map(([ts, w]) => ({ ts, wet: w })), "wet", 0, 10);
+  assert.deepEqual(wet.map((x) => [x.label, x.value]), [["Latest", "Wet"], ["Changes", "2"]]);
+  assert.equal(wet[0].ts, 3);                                              // wet since the third reading
+  assert.equal(facts([{ ts: 1, wet: false }], "wet", 0, 10)[0].ts, null);   // no change seen, so no start time
+});
+
+test("a new setup opens on a period that has readings", () => {
+  const H = 3600000, now = 100 * H, at = (...hours) => defaultHours(hours.map((h) => ({ ts: now - h * H })), now);
+  assert.equal(at(1, 2, 20), 24);
+  assert.equal(at(1, 2), 6);
+  assert.equal(at(50, 90), 168);
+  assert.equal(at(), 24);
+});
+
+test("losing this device's internet is not blamed on the board", () => {
+  const live = { ts: 0, nextInS: 60 }, v = verdict({ live, link: "offline", now: 9e6, online: false });
+  assert.equal(v.title, "You're offline");
+  assert.doesNotMatch(v.detail, /board|ESP32/);
+  assert.match(verdict({ live, link: "offline", now: 9e6 }).detail, /board missed/);
+});
+
+test("every file of the app is kept for offline use, with the right Firebase version", async () => {
+  const { readdir, readFile } = await import("node:fs/promises"), web = new URL("../web/", import.meta.url);
+  const sw = await readFile(new URL("sw.js", web), "utf8"), shell = JSON.parse(sw.match(/SHELL = (\[[^\]]+\])/)[1]);
+  const files = (await readdir(web, { recursive: true, withFileTypes: true })).filter((f) => f.isFile()).map((f) => `${f.parentPath}/${f.name}`.replaceAll("\\", "/").split("/web/").pop().replace(/^\/+/, ""));
+  assert.deepEqual(shell.filter((f) => f !== "./").sort(), files.filter((f) => !["index.html", "sw.js", "source-demo.js", "fonts/OFL.txt"].includes(f)).sort());
+  const used = (await readFile(new URL("source-firebase.js", web), "utf8")).match(/firebasejs\/[\d.]+/g);
+  assert.ok(used.length === 3 && used.every((v) => sw.includes(v)));
+});
+
+test("a chart's peaks and dips are never thinned away, so they match the facts under it", () => {
+  const run = Array.from({ length: 1000 }, (_, i) => ({ ts: i * 60000, v: 20 + (i % 3) / 10 }));
+  run[333].v = 31.5; run[612].v = 4;
+  const t = thin(run, 30 * 60000), vs = t.map((p) => p.v);
+  assert.equal(Math.max(...vs), 31.5);
+  assert.equal(Math.min(...vs), 4);
+  assert.ok(t.length <= 70);   // two for each stretch at most
+  assert.ok(t.every((p, i) => !i || p.ts > t[i - 1].ts));   // in time order, none twice
+});
+
+test("an app without internet doesn't say the board is offline", () => {
+  assert.match(linkState({ live: { ts: 1 }, now: 2, browserOnline: false }).text, /This app has lost its connection/);
+  assert.doesNotMatch(verdict({ live: { ts: 1, developer: true, relay2: false, wet: true, tdsPpm: 1, tempC: 1, hum: 1, mA: 1 }, link: "live", now: 2 }).detail, /sleeping/);
 });

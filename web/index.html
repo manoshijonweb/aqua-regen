@@ -2,97 +2,135 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#ffffff">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#edf1f7">
 <title>Aqua Regen</title>
 <meta name="description" content="Live readings from the Aqua Regen sensors and air pump.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3c7 8 10 12.5 10 17a10 10 0 0 1-20 0c0-4.5 3-9 10-17z' fill='%231558e6'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&display=swap">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-title" content="Aqua Regen">
+<link rel="preload" href="fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
+<script>
+// Before anything is drawn, so the wrong theme never flashes
+try {
+  const t = localStorage.getItem("theme") || "light";
+  document.documentElement.dataset.theme = t === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : t;
+} catch { document.documentElement.dataset.theme = "light"; }
+</script>
 </head>
-<body>
-<p id="banner" class="banner" hidden></p>
+<body class="stale">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-mark" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M12 1.5c4.9 5.3 7.75 9.2 7.75 13.1a7.75 7.75 0 0 1-15.5 0C4.25 10.7 7.1 6.8 12 1.5Zm0 10.2a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="m4 10.8 8-6.8 8 6.8V19a1 1 0 0 1-1 1h-4.6v-5.6H9.6V20H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 4v15a1 1 0 0 0 1 1h15M8 15l3.6-4.6 3.2 2.6L19.5 7"/></symbol>
+  <symbol id="i-pump" viewBox="0 0 24 24"><path d="M3.5 9h10a2.6 2.6 0 1 0-2.5-3.3M3.5 13h14.4a2.6 2.6 0 1 1-2.5 3.3M3.5 17h7"/></symbol>
+  <symbol id="i-board" viewBox="0 0 24 24"><path d="M8 7h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4.2 2.9 19.6h18.2zM12 10v4.4M12 17v.1"/></symbol>
+</svg>
 <p id="announce" class="unseen" role="status"></p>
 
-<header class="top">
-  <p class="brand">Aqua Regen</p>
-  <button id="account" class="quiet" type="button">Sign in</button>
+<header class="bar">
+  <a class="brand" href="#home"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg>Aqua Regen</a>
+  <nav class="tabs" aria-label="Screens">
+    <a href="#home" data-tab="home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></a>
+    <a href="#history" data-tab="history"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span>History</span></a>
+    <a href="#pump" data-tab="pump"><svg class="icon" aria-hidden="true"><use href="#i-pump"/></svg><span>Air pump</span></a>
+    <a href="#board" data-tab="board"><svg class="icon" aria-hidden="true"><use href="#i-board"/></svg><span>Board</span><b id="badge" class="badge" hidden></b></a>
+  </nav>
+  <a id="link" class="link" href="#board" data-state="waiting"><span class="dot" aria-hidden="true"></span><span id="linkText">Connecting</span></a>
 </header>
 
-<main>
-  <section class="status" aria-labelledby="verdictTitle">
-    <p id="link" class="link" data-state="waiting"><span class="dot" aria-hidden="true"></span><span id="linkText">Connecting</span></p>
-    <h1 id="verdictTitle">Connecting</h1>
-    <p class="detail"><span id="verdictDetail">Waiting for the first reading.</span> <a id="toChecks" href="#checks" hidden>What to check</a></p>
-  </section>
+<main id="main">
+  <p id="banner" class="banner" hidden></p>
 
-  <section aria-labelledby="readingsTitle">
-    <h2 id="readingsTitle" class="unseen">Readings</h2>
-    <div id="readings" class="readings"></div>
-    <p class="note"><span>Lines show the last 24 hours. Choose a reading to see more.</span><span id="age" hidden></span></p>
-  </section>
-
-  <section class="pump" aria-labelledby="pumpTitle">
-    <div class="pumpText">
-      <h2 id="pumpTitle">Air pump</h2>
-      <p id="pumpState"></p>
+  <section class="screen home" data-screen="home" aria-labelledby="verdictTitle">
+    <div class="status">
+      <h1 id="verdictTitle" tabindex="-1">Connecting</h1>
+      <p id="verdictDetail">Waiting for the first reading.</p>
+      <a id="toChecks" class="alert" href="#board" hidden><svg class="icon" aria-hidden="true"><use href="#i-warn"/></svg><span id="toChecksText"></span><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></a>
+      <button id="retry" class="button plain" type="button" hidden>Try again</button>
     </div>
-    <div class="pumpAction">
-      <p id="block"></p>
-      <button type="button" id="pump" class="button">Run air pump</button>
-    </div>
-    <div class="cycle" id="cycle" hidden>
-      <div class="bar" aria-hidden="true"><i class="run"></i><i class="now"></i></div>
-      <p id="cycleFrom"></p><p id="cycleNext"></p>
-    </div>
-  </section>
-
-  <section id="history" aria-labelledby="historyTitle">
-    <div class="head">
-      <h2 id="historyTitle"></h2>
-      <div class="range" role="group" aria-label="Time range">
-        <button type="button" data-hours="6">6 hours</button><button type="button" data-hours="24">24 hours</button><button type="button" data-hours="168">7 days</button>
-      </div>
-    </div>
-    <p id="historyNote" class="warn" hidden></p>
-    <div id="chart" class="chart" role="img" tabindex="0"></div>
-    <details id="log">
-      <summary>Show as a table</summary>
-      <div class="tableWrap" tabindex="0" role="region" aria-labelledby="historyTitle">
-        <table><thead><tr><th scope="col">Time</th><th scope="col" id="valueHead"></th></tr></thead><tbody id="rows"></tbody></table>
-      </div>
-    </details>
-  </section>
-
-  <div class="pair">
-    <section aria-labelledby="settingsTitle">
-      <h2 id="settingsTitle">Settings</h2>
-      <p id="settingsNote" class="sub"></p>
-      <div class="row">
-        <div><label for="pumpMin">Air pump time</label><p id="pumpHelp"></p></div>
-        <select id="pumpMin" aria-describedby="pumpHelp"></select>
-      </div>
-      <div class="row">
-        <div><label for="cycleMin">Check the sensors</label><p id="cycleHelp"></p></div>
-        <select id="cycleMin" aria-describedby="cycleHelp"><option value="30">Every 30 minutes</option><option value="60">Every hour</option><option value="120">Every 2 hours</option></select>
-      </div>
-      <div class="row">
-        <div><label for="developer">Developer mode</label><p id="devHelp"></p></div>
-        <input id="developer" type="checkbox" role="switch" aria-describedby="devHelp">
-      </div>
+    <section class="panel control" data-control aria-labelledby="homePump">
+      <div class="dial"></div>
+      <div class="controlText"><h2 id="homePump">Air pump</h2><p data-state-text></p></div>
+      <div class="controlAction"><button type="button" class="button" data-pump disabled>Run air pump</button><p data-block></p></div>
     </section>
+    <section class="panel readings" aria-labelledby="readingsTitle">
+      <div class="panelHead"><h2 id="readingsTitle">Readings</h2><p id="age"></p></div>
+      <ul id="readings"></ul>
+    </section>
+  </section>
 
-    <section aria-labelledby="boardTitle">
-      <h2 id="boardTitle">Board</h2>
-      <div id="checks" class="checks" hidden><h3>What to check</h3><ul id="checkList"></ul></div>
-      <dl>
-        <div class="row"><dt>Restarts</dt><dd id="restartText"></dd></div>
-        <div class="row"><dt>Wi-Fi signal</dt><dd id="wifiText"></dd></div>
-        <div class="row"><dt>Firmware</dt><dd id="fwText"></dd></div>
+  <section class="screen history" data-screen="history" aria-labelledby="historyScreen" hidden>
+    <h1 id="historyScreen" tabindex="-1">History</h1>
+    <fieldset class="seg metrics" id="metrics"><legend class="unseen">Reading</legend></fieldset>
+    <section class="panel" aria-labelledby="historyTitle">
+      <div class="panelHead">
+        <div><h2 id="historyTitle"></h2><p class="nowLine"><span id="historyNow" class="nowValue"></span> <span id="historyAge"></span></p></div>
+        <fieldset class="seg" id="range"><legend class="unseen">Time range</legend>
+          <label><input type="radio" name="hours" value="6"><span>6 hours</span></label><label><input type="radio" name="hours" value="24"><span>24 hours</span></label><label><input type="radio" name="hours" value="168"><span>7 days</span></label>
+        </fieldset>
+      </div>
+      <div id="historyNote" class="alert" hidden><span>Some history can't be loaded.</span><button type="button" class="text" data-reload-history>Try again</button></div>
+      <div id="chart" class="chart" role="img" tabindex="0"></div>
+      <dl id="facts" class="facts"></dl>
+      <details id="log">
+        <summary>Show as a table<svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></summary>
+        <div class="tableWrap" tabindex="0" role="region" aria-labelledby="historyTitle">
+          <table><thead><tr><th scope="col">Time</th><th scope="col" id="valueHead"></th></tr></thead><tbody id="rows"></tbody></table>
+        </div>
+      </details>
+    </section>
+  </section>
+
+  <section class="screen pump" data-screen="pump" aria-labelledby="pumpScreen" hidden>
+    <h1 id="pumpScreen" tabindex="-1">Air pump</h1>
+    <section class="panel control large" data-control="large" aria-labelledby="pumpScreen">
+      <div class="dial"></div>
+      <div class="controlText"><p data-state-text></p></div>
+      <div class="controlAction"><button type="button" class="button" data-pump disabled>Run air pump</button><p data-block></p></div>
+    </section>
+    <section class="panel plan" aria-labelledby="planTitle">
+      <h2 id="planTitle">Schedule</h2>
+      <p id="planNote" class="note"><span id="planBlock"></span> <button type="button" class="text" data-signin>Sign in</button></p>
+      <div class="field">
+        <div class="fieldHead"><label for="pumpMin">Air pump time</label><output id="pumpMinText" for="pumpMin"></output></div>
+        <input id="pumpMin" type="range" min="5" max="15" step="1" aria-describedby="pumpHelp">
+        <div class="ends" aria-hidden="true"><span>5 min</span><span>15 min</span></div>
+        <p id="pumpHelp"></p>
+      </div>
+      <fieldset class="field" id="cycleMin" aria-describedby="cycleHelp">
+        <legend>Check the sensors every</legend>
+        <div class="seg"><label><input type="radio" name="cycle" value="30"><span>30 min</span></label><label><input type="radio" name="cycle" value="60"><span>1 hour</span></label><label><input type="radio" name="cycle" value="120"><span>2 hours</span></label></div>
+        <p id="cycleHelp"></p>
+      </fieldset>
+    </section>
+  </section>
+
+  <section class="screen board" data-screen="board" aria-labelledby="boardScreen" hidden>
+    <h1 id="boardScreen" tabindex="-1">Board</h1>
+    <section id="checks" class="panel checks" aria-labelledby="checksTitle" hidden><h2 id="checksTitle">What to check</h2><ul id="checkList"></ul></section>
+    <section class="panel" aria-labelledby="aboutTitle">
+      <h2 id="aboutTitle">Status</h2>
+      <dl class="rows">
+        <div><dt>Connection</dt><dd id="connText"></dd></div>
+        <div><dt>Last reading</dt><dd id="lastText"></dd></div>
+        <div><dt>Wi-Fi signal</dt><dd id="wifiText"></dd></div>
+        <div><dt>Restarts</dt><dd id="restartText"></dd></div>
+        <div><dt>Firmware</dt><dd id="fwText"></dd></div>
       </dl>
+      <div class="switchRow"><div><label for="developer">Developer mode</label><p id="devHelp"></p></div><input id="developer" type="checkbox" role="switch" aria-describedby="devHelp" disabled></div>
     </section>
-  </div>
+    <section class="panel" aria-labelledby="appTitle">
+      <h2 id="appTitle">This app</h2>
+      <div class="switchRow"><div><h3>Account</h3><p id="accountText"></p></div><button id="account" class="button plain small" type="button">Sign in</button></div>
+      <fieldset class="switchRow" id="theme"><legend>Appearance</legend><div class="seg"><label><input type="radio" name="theme" value="light"><span>Light</span></label><label><input type="radio" name="theme" value="dark"><span>Dark</span></label><label><input type="radio" name="theme" value="system"><span>System</span></label></div></fieldset>
+      <div class="switchRow" id="installRow" hidden><div><h3>Install this app</h3><p id="installText"></p></div><button id="install" class="button plain small" type="button">Install</button></div>
+    </section>
+  </section>
 </main>
 
 <p id="feedback" class="toast" role="status"></p>
@@ -104,10 +142,10 @@
     <label>Email<input name="email" type="email" autocomplete="username" required></label>
     <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
     <p id="signinError" class="error" role="alert"></p>
-    <div class="buttons"><button type="button" id="cancel" class="button plain">Cancel</button><button class="button" type="submit">Sign in</button></div>
+    <div class="buttons"><button type="button" id="cancel" class="button plain">Cancel</button><button class="button" type="submit" id="signinGo">Sign in</button></div>
   </form>
 </dialog>
-<noscript>This page needs JavaScript to show live readings.</noscript>
+<noscript>This app needs JavaScript to show live readings.</noscript>
 <script type="module" src="app.js"></script>
 </body>
 </html>

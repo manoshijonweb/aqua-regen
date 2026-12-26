@@ -1,7 +1,7 @@
-import { METRICS, segments, thin, niceScale, rounded } from "./model.js";
+import { METRICS, segments, thin, niceScale, valueText } from "./model.js";
 
 const NS = "http://www.w3.org/2000/svg";
-const el = (name, attrs, text) => {
+export const el = (name, attrs, text) => {
   const e = document.createElementNS(NS, name);
   for (const k in attrs) e.setAttribute(k, attrs[k]);
   if (text !== undefined) e.textContent = text;
@@ -9,9 +9,6 @@ const el = (name, attrs, text) => {
 };
 // Longer charts need the day as well as the time
 const when = (ts, long) => new Date(ts).toLocaleString([], { ...(long && { weekday: "short" }), hour: "numeric", minute: "2-digit" });
-
-export const valueText = (key, v) =>
-  key === "wet" ? (v ? "Wet" : "Dry") : `${rounded(v, METRICS[key].digits)} ${METRICS[key].unit}`;
 
 // A smooth line through every point that never goes above or below the readings (monotone cubic)
 export function curve(p) {
@@ -100,6 +97,12 @@ export function createChart(box) {
     for (const run of runs) {
       const p = run.map((q) => ({ x: x(q.ts), y: y(q.v) }));
       if (p.length === 1) { plot.append(el("circle", { class: "point", cx: p[0].x, cy: p[0].y, r: 4 })); continue; }
+      if (key === "wet") {   // wet time is filled in, down to the "dry" line
+        for (let i = 0, j; i < run.length - 1; i = j) {
+          for (j = i + 1; j < run.length - 1 && run[j].v === run[i].v;) j++;
+          if (run[i].v) plot.append(el("rect", { class: "wetTime", x: p[i].x, y: p[i].y, width: p[j].x - p[i].x, height: y(0) - p[i].y }));
+        }
+      }
       plot.append(el("path", { class: "series", d: key === "wet" ? steps(p) : curve(p) }));
     }
     svg.append(plot);
@@ -152,7 +155,9 @@ export function createChart(box) {
 
   box.addEventListener("pointermove", showNearest);
   box.addEventListener("pointerdown", showNearest);
-  box.addEventListener("pointerleave", hide);
+  box.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hide(); });   // after a tap the value stays, until a tap elsewhere
+  box.addEventListener("pointercancel", hide);
+  document.addEventListener("pointerdown", (e) => { if (!box.contains(e.target)) hide(); });
   box.addEventListener("blur", hide);
   box.addEventListener("keydown", (e) => {
     const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
