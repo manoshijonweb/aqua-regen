@@ -220,11 +220,11 @@ static bool download() {
   uint32_t start = millis();
   for (uint32_t i = 0; ok && i < offer.chunks; i++) {
     ok = false;
-    for (int attempt = 0; attempt < 4 && !ok && millis() - start < UPDATE_MAX_MS; attempt++) {
-      if (attempt) { http.end(); vTaskDelay(pdMS_TO_TICKS(2000)); }
+    for (int attempt = 0; attempt < 6 && !ok && millis() - start < UPDATE_MAX_MS; attempt++) {
+      if (attempt) { http.end(); tls.stop(); vTaskDelay(pdMS_TO_TICKS(3000)); }   // a fresh connection each retry
       if (!http.begin(tls, url + i + ".json?auth=" + app.getToken())) continue;
       int code = http.GET();
-      if (code != 200) { Serial.printf(">> Update download: piece %lu, answer %d\n", (unsigned long)i, code); continue; }
+      if (code != 200) { Serial.printf(">> Update download: piece %lu, answer %d, free memory %u\n", (unsigned long)i, code, ESP.getMaxAllocHeap()); continue; }
       String body = http.getString();       // "base64..."
       size_t n = 0;
       ok = body.length() > 2 && mbedtls_base64_decode(piece, offer.chunkSize, &n, (const uint8_t*)body.c_str() + 1, body.length() - 2) == 0
@@ -254,7 +254,13 @@ static void installOffer() {
   Serial.printf(">> Downloading new firmware %.7s (%lu bytes)\n", offer.md5, (unsigned long)offer.size);
   streamClient.stopAsync(true);             // frees memory; commands can't run during an update anyway
   streamSsl.stop();
-  if (download()) {
+  vTaskDelay(pdMS_TO_TICKS(1000));          // let that memory come back before a new secure connection
+  bool done = false;
+  for (int round = 0; round < 3 && !done; round++) {   // don't wait an hour for the next chance
+    if (round) { Serial.println(">> Trying the download again"); vTaskDelay(pdMS_TO_TICKS(5000)); }
+    done = download();
+  }
+  if (done) {
     p.putLong64("tried", offer.ts);
     p.end();
     Serial.println(">> New firmware installed, restarting");
