@@ -34,7 +34,7 @@ export function createSource(on) {
       }, (e) => { console.error(e); on.historyProblem(); });
     },
     send: (id, action) => set(ref(db, `${path}/command`), { id, action, ts: serverTimestamp(), uid: auth.currentUser.uid }),
-    setDeveloper: (developer) => set(ref(db, `${path}/settings`), { developer, ts: serverTimestamp(), uid: auth.currentUser.uid }),
+    saveSettings: (s) => set(ref(db, `${path}/settings`), { ...s, ts: serverTimestamp(), uid: auth.currentUser.uid }),
     signIn: (email, password) => signInWithEmailAndPassword(auth, email, password),
     signOut: () => signOut(auth),
   };

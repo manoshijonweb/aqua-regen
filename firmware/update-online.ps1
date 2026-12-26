@@ -1,5 +1,5 @@
 # Builds the firmware and uploads it to Firebase. The board downloads and installs it by itself
-# at its next hourly wake-up (or within a minute if it is awake), from any network.
+# at its next wake-up (or within a minute if it is awake), from any network.
 # Needs: Arduino IDE with the ESP32 boards package, Node.js, and "npx firebase-tools login" done once.
 #   powershell -ExecutionPolicy Bypass -File firmware\update-online.ps1
 param([string]$Project = "aqua-regen", [string]$Device = "aqua-regen-1", [string]$Build = "$env:TEMP\aqua-regen-build")
@@ -14,8 +14,8 @@ if (-not (Select-String (Join-Path $sketch "aqua_regen.ino") -Pattern '#define\s
   Write-Host "STOPPED: RELAY_ON must be HIGH in aqua_regen.ino. This looks like an old copy of the sketch. Nothing was uploaded."; exit 1
 }
 
-Write-Host "Building from scratch. This can take a few minutes."
-& $cli compile --clean -b esp32:esp32:esp32:PartitionScheme=min_spiffs --output-dir $Build $sketch
+Write-Host "Building. The first build can take a few minutes."
+& $cli compile -b esp32:esp32:esp32:PartitionScheme=min_spiffs --output-dir $Build $sketch
 if ($LASTEXITCODE -ne 0) { Write-Host "Build failed. Nothing was uploaded."; exit 1 }
 
 $bin = Join-Path $Build "aqua_regen.ino.bin"
@@ -39,4 +39,4 @@ if ($LASTEXITCODE -ne 0) { Write-Host "Upload failed. Run: npx firebase-tools lo
 & npx --yes firebase-tools database:set "/devices/$Device/firmware" $offer --project $Project --force
 if ($LASTEXITCODE -ne 0) { Write-Host "Upload failed."; exit 1 }
 Remove-Item -Recurse -Force $work
-Write-Host "Done. The board installs version $($md5.Substring(0, 7)) at its next wake-up. The web page shows its version under Controls."
+Write-Host "Done. The board installs version $($md5.Substring(0, 7)) at its next wake-up. The web page shows its version under Board."

@@ -46,6 +46,9 @@ static volatile bool updateChecked = false, updateWaiting = false, trial = false
 static const char* volatile status = "starting";
 static char lastCommandId[40] = "";
 static char ownMd5[33] = "", updateNote[48] = "";
+static const char* startedBy = "";
+static volatile uint16_t planPump = 0, planCycle = 0;
+static uint32_t livesSent = 0;
 
 // The newest firmware someone uploaded (see firmware/update-online.ps1)
 struct Offer { char md5[33]; uint32_t size, chunks, chunkSize; int64_t ts; };
@@ -54,11 +57,12 @@ static Offer offer;
 const char* cloudStatus() { return status; }
 bool cloudUpdating() { return updating; }
 bool cloudDeveloper() { return developer; }
-bool cloudReported() { return liveSent && historySent && settingsRead && updateChecked; }
+bool cloudReported() { return liveSent && historySent && settingsRead && updateChecked && !updateWaiting; }   // stay online for a waiting update
 bool cloudTrial() { return trial; }
 void cloudClearReported() { liveSent = false; }
 bool cloudSetupInUse() { return setupInUse; }
 void cloudStop() { netOff = true; }
+ctl::Plan cloudPlan() { return ctl::safePlan(planPump, planCycle); }
 void cloudForgetWifi() { forgetWifi = true; }
 void cloudPublish(const Reading& r) { xQueueOverwrite(readingQ, &r); }
 bool cloudTakeCommand(CloudCommand& out) { return xQueueReceive(commandQ, &out, 0) == pdTRUE; }
@@ -177,7 +181,7 @@ static void onResult(AsyncResult& r) {
 static void onSent(AsyncResult& r) {
   onResult(r);
   if (r.isError() || !r.available()) return;
-  if (r.uid() == "live") liveSent = true;
+  if (r.uid() == "live") { liveSent = true; livesSent++; }
   if (r.uid() == "live" && trial) {        // new firmware reached Firebase: keep it
     esp_ota_mark_app_valid_cancel_rollback();
     trial = false;
@@ -185,6 +189,16 @@ static void onSent(AsyncResult& r) {
     Serial.println(">> New firmware works, keeping it");
   }
   if (r.uid() == "history") historySent = true;
+}
+
+// Why the offered firmware is not tried again, or null if it may be
+static const char* offerBlocked() {
+  Preferences p;
+  p.begin("update");
+  bool tried = p.getLong64("tried", 0) == offer.ts;
+  uint8_t cuts = p.getLong64("cutTs", 0) == offer.ts ? p.getUChar("cuts", 0) : 0;
+  p.end();
+  return tried ? "Update failed, kept the old firmware" : ctl::mayDownload(cuts) ? nullptr : "Update stopped, the board kept restarting";
 }
 
 // {"md5":"...","size":...,"chunks":...,"chunkSize":...,"ts":...}, or null if nothing was uploaded
@@ -197,8 +211,13 @@ static void onOffer(AsyncResult& r) {
   if (strlen(md5) == 32 && strcmp(md5, ownMd5)) {
     strlcpy(offer.md5, md5, sizeof offer.md5);
     offer.size = doc["size"] | 0; offer.chunks = doc["chunks"] | 0; offer.chunkSize = doc["chunkSize"] | 0; offer.ts = doc["ts"] | (int64_t)0;
-    updateWaiting = offer.size && offer.chunks && offer.chunkSize && offer.chunkSize <= 16384;
-  } else if (!*updateNote) strlcpy(updateNote, "Up to date", sizeof updateNote);
+    const char* blocked = offerBlocked();
+    if (blocked) strlcpy(updateNote, blocked, sizeof updateNote);
+    updateWaiting = !blocked && offer.size && offer.chunks && offer.chunkSize && offer.chunkSize <= 16384;
+  } else {
+    updateWaiting = false;                   // nothing new, or the upload was withdrawn
+    if (strcmp(updateNote, "Updated")) strlcpy(updateNote, "Up to date", sizeof updateNote);
+  }
   updateChecked = true;
 }
 
@@ -244,12 +263,15 @@ static bool download() {
 static void onCommand(AsyncResult& r);
 
 // One try per upload: if the new firmware fails, the board goes back to this one and doesn't try it again.
+// A download cut short by a restart (usually a power loss) is counted, and given up after a few.
 static void installOffer() {
-  updateWaiting = false;
+  updating = true;                           // loop() keeps the pump off and the router on
+  updateWaiting = false;                     // only after `updating`, or the board could go offline in between
   Preferences p;
   p.begin("update");
-  if (p.getLong64("tried", 0) == offer.ts) { strlcpy(updateNote, "Update failed, kept the old firmware", sizeof updateNote); p.end(); return; }
-  updating = true;                           // loop() keeps the pump off and the router on
+  uint8_t cuts = p.getLong64("cutTs", 0) == offer.ts ? p.getUChar("cuts", 0) : 0;
+  p.putLong64("cutTs", offer.ts);
+  p.putUChar("cuts", cuts + 1);              // taken back below, unless the board restarts first
   status = "downloading new firmware";
   Serial.printf(">> Downloading new firmware %.7s (%lu bytes)\n", offer.md5, (unsigned long)offer.size);
   streamClient.stopAsync(true);             // frees memory; commands can't run during an update anyway
@@ -267,18 +289,28 @@ static void installOffer() {
     vTaskDelay(pdMS_TO_TICKS(300));
     ESP.restart();
   }
+  p.putUChar("cuts", cuts);
   p.end();
   updating = false;
   db.get(streamClient, DEVICE_PATH "/command", onCommand, true, "command");
 }
 
-// {"developer":true,...}, or null if the switch has never been used
+// {"developer":true,"pumpMin":12,"cycleMin":60,...}, or null if nothing has been set yet
 static void onSettings(AsyncResult& r) {
   onResult(r);
   if (r.isError() || !r.available()) return;
   JsonDocument doc;
   if (deserializeJson(doc, r.to<RealtimeDatabaseResult>().to<const char*>())) return;
   developer = doc["developer"] | false;
+  ctl::Plan was = cloudPlan(), plan = ctl::safePlan(doc["pumpMin"] | 0, doc["cycleMin"] | 0);
+  if (plan.pumpMin != was.pumpMin || plan.cycleMin != was.cycleMin) {
+    planPump = plan.pumpMin; planCycle = plan.cycleMin;
+    Preferences p;                           // kept for wake-ups without internet
+    p.begin("plan");
+    p.putUShort("pump", plan.pumpMin); p.putUShort("cycle", plan.cycleMin);
+    p.end();
+    Serial.printf(">> New settings: pump %u min, a check every %u min\n", plan.pumpMin, plan.cycleMin);
+  }
   settingsRead = true;
 }
 
@@ -310,7 +342,12 @@ static String toJson(const Reading& r, bool live, const char* ackId) {
   if (r.hasTds)   d["tdsPpm"] = serialized(String(r.tdsPpm, 0));
   if (r.hasWet)   d["wet"] = r.wet;
   if (r.hasPower) { d["busV"] = serialized(String(r.busV, 2)); d["mA"] = serialized(String(r.mA, 1)); d["W"] = serialized(String(r.W, 2)); }
+  // The first saved reading after an unplanned start says why, so the page can count power losses
+  if (!live && !historySent && strcmp(startedBy, "timer")) d["boot"] = startedBy;
   if (live) {
+    d["boot"] = startedBy;
+    d["pumpMin"] = r.plan.pumpMin;
+    d["cycleMin"] = r.plan.cycleMin;
     if (r.sensorPower) { d["tdsMv"] = serialized(String(r.tdsMv, 0)); d["tdsUpMv"] = serialized(String(r.tdsUpMv, 0)); }
     d["inaOk"] = r.hasPower;
     d["developer"] = r.developer;
@@ -357,7 +394,8 @@ static void cloudTask(void*) {
 
   Ack ack = {""};
   uint32_t lastHistory = millis() - HISTORY_EVERY_MS, lastSettings = millis() - SETTINGS_EVERY_MS, lastOffer = 0, offlineSince = 0;
-  bool offerAsked = false;
+  bool offerAsked = false, announced = false;
+  uint32_t installAt = 0;
   for (;;) {
     if (netOff) stayOff();
     handleForget();
@@ -380,7 +418,12 @@ static void cloudTask(void*) {
         lastOffer = millis();
         db.get(client, DEVICE_PATH "/firmware", onOffer, false, "firmware");
       }
-      if (updateWaiting && liveSent) installOffer();   // this hour's readings are sent first
+      if (updateWaiting && liveSent && !announced) {    // the readings are sent first, then the page hears why the board goes quiet
+        announced = true;
+        strlcpy(updateNote, "Installing", sizeof updateNote);
+        installAt = livesSent + 2;                      // one may already be on its way without the note
+      } else if (updateWaiting && announced && livesSent >= installAt) { installOffer(); announced = false; }
+      else if (!updateWaiting) announced = false;
       Reading r;
       // Skip readings while earlier ones are still waiting, so old data can't pile up
       if (app.ready() && client.taskCount() < 3 && xQueueReceive(readingQ, &r, 0) == pdTRUE) {
@@ -395,8 +438,13 @@ static void cloudTask(void*) {
   }
 }
 
-void cloudBegin(bool allowSetup) {
+void cloudBegin(bool allowSetup, const char* why) {
   setupAllowed = allowSetup;
+  startedBy = why;
+  Preferences p;
+  p.begin("plan");
+  planPump = p.getUShort("pump", 0); planCycle = p.getUShort("cycle", 0);   // 0: the default
+  p.end();
   esp_ota_img_states_t state;
   trial = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY;
   if (trial) Serial.println(">> Trying new firmware: it is kept once it reaches Firebase");

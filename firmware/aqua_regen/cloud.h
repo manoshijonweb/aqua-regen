@@ -11,11 +11,14 @@ struct Reading {
   bool  hasPower;  float busV, mA, W;       // INA226
   bool  sensorPower, router, pump, developer;
   uint32_t pumpLeftS, pumpUntilS, nextInS;   // the plan, so the page can show it while the board sleeps
+  ctl::Plan plan;                            // the settings in use
 };
 
 struct CloudCommand { ctl::Action action; char id[40]; };
 
-void cloudBegin(bool allowSetup);                // allowSetup: may open the phone setup hotspot
+// allowSetup: may open the phone setup hotspot. startedBy: "timer", "power", "software", "voltage" or "fault"
+void cloudBegin(bool allowSetup, const char* startedBy);
+ctl::Plan cloudPlan();                           // pump minutes and check interval from the page, kept while asleep
 void cloudPublish(const Reading& r);             // newest reading wins, never waits
 bool cloudTakeCommand(CloudCommand& out);        // true if a fresh web command arrived
 void cloudAck(const char* id);                   // reported with the next reading

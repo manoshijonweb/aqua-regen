@@ -1,7 +1,7 @@
 # Builds the firmware and sends it to the ESP32 over Wi-Fi.
 # The computer must be on the same network as the ESP32.
 # The ESP32 must be awake: turn on developer mode on the web page and wait for its next
-# hourly wake-up, or press EN on the board (awake for 10 minutes).
+# wake-up, or press EN on the board (awake for 10 minutes).
 #   powershell -ExecutionPolicy Bypass -File firmware\update-over-wifi.ps1
 #   add  -Address 192.168.x.x  if it has a different address (the Serial Monitor prints it)
 param([string]$Address = "aqua-regen.local", [string]$Build = "$env:TEMP\aqua-regen-build")
@@ -20,8 +20,8 @@ if (-not (Select-String (Join-Path $sketch "aqua_regen.ino") -Pattern '#define\s
   Write-Host "STOPPED: RELAY_ON must be HIGH in aqua_regen.ino. This looks like an old copy of the sketch. Nothing was sent."; exit 1
 }
 
-Write-Host "Building from scratch, so the version shown on the board is right. This can take a few minutes."
-& $cli compile --clean -b esp32:esp32:esp32:PartitionScheme=min_spiffs --output-dir $Build $sketch
+Write-Host "Building. The first build can take a few minutes."
+& $cli compile -b esp32:esp32:esp32:PartitionScheme=min_spiffs --output-dir $Build $sketch
 if ($LASTEXITCODE -ne 0) { Write-Host "Build failed. Nothing was sent."; exit 1 }
 
 Write-Host "Sending to $Address. If Windows asks about network access, allow it on private networks."

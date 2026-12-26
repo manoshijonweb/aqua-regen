@@ -1,7 +1,7 @@
 // Hourly cycle, air pump and web-command rules. Plain C++ with no Arduino calls,
 // so the rules can be tested on a computer (see tests/test_control_logic.cpp).
 //
-// Each hour: router on -> connect -> send readings -> router off -> air pump -> sleep.
+// Each check (hourly unless changed on the page): router on -> connect -> send readings -> router off -> air pump -> sleep.
 // Developer mode, or the first minutes after power-on, keep the board awake and online.
 #pragma once
 #include <stdint.h>
@@ -10,14 +10,27 @@
 namespace ctl {
 
 // ---------------- TIMINGS ----------------
-constexpr uint32_t CYCLE_MS       = 3600000;  // one wake-up every hour
-constexpr uint32_t PUMP_RUN_MS    = 720000;   // air pump: 12 minutes, the longest run in any mode
+constexpr uint32_t CYCLE_MS       = 3600000;  // one wake-up every hour, unless changed on the page
+constexpr uint32_t PUMP_RUN_MS    = 720000;   // air pump: 12 minutes, unless changed on the page
+constexpr uint32_t PUMP_MAX_MS    = 900000;   // the longest run in any mode
 constexpr uint32_t ROUTER_MIN_MS  = 60000;    // router stays on at least this long
 constexpr uint32_t CONNECT_MAX_MS = 240000;   // give up on the internet after this, then pump and sleep
 constexpr uint32_t POWER_ON_MS    = 600000;   // stay awake after power-on or the EN button
 // -----------------------------------------
 constexpr int64_t COMMAND_MAX_AGE_MS  = 15000;  // older web commands are ignored
 constexpr int64_t COMMAND_MAX_SKEW_MS = 5000;   // allowed clock difference
+
+// What can be changed on the page. Anything else in the database falls back to the default.
+struct Plan { uint16_t pumpMin = PUMP_RUN_MS / 60000, cycleMin = CYCLE_MS / 60000; };
+inline Plan safePlan(long pumpMin, long cycleMin) {
+  Plan p;
+  if (pumpMin >= 5 && pumpMin <= long(PUMP_MAX_MS / 60000)) p.pumpMin = pumpMin;
+  if (cycleMin == 30 || cycleMin == 60 || cycleMin == 120) p.cycleMin = cycleMin;
+  return p;
+}
+
+// A power cut during a download restarts the board, which would download again, forever
+inline bool mayDownload(uint8_t interrupted) { return interrupted < 3; }
 
 enum class Action : uint8_t { None, PumpOn, PumpOff };
 enum class Event : uint8_t { None, PumpStarted, PumpFinished };
@@ -56,6 +69,7 @@ struct Controller {
   bool pump = false, pumpDone = false, developer = false, sensorPower = true;
   bool reporting = true;               // waiting for the readings to reach Firebase
   uint32_t startAt = 0, cycleAt = 0, reportAt = 0, pumpOnAt = 0, stayMs = 0;
+  uint32_t cycleMs = CYCLE_MS, pumpMs = PUMP_RUN_MS;
 
   // poweredOn: started by power, EN or an update, not by the hourly timer.
   // crashed: restarted by a fault or low voltage, possibly caused by the pump, so skip one run.
@@ -64,6 +78,8 @@ struct Controller {
     stayMs = poweredOn ? POWER_ON_MS : 0;
     pumpDone = crashed;
   }
+
+  void setPlan(const Plan& p) { cycleMs = p.cycleMin * 60000u; pumpMs = p.pumpMin * 60000u; }
 
   void setPump(bool on, uint32_t now) {
     if (pump == on) return;   // repeating "on" must not extend the run
@@ -93,8 +109,11 @@ struct Controller {
   // busy: someone is using the Wi-Fi setup page.
   Event tick(uint32_t now, bool reported, bool busy) {
     Event e = Event::None;
-    if (pump && now - pumpOnAt >= PUMP_RUN_MS) { setPump(false, now); e = Event::PumpFinished; }
-    if (now - cycleAt >= CYCLE_MS) { cycleAt += CYCLE_MS; pumpDone = false; }   // a new hour while awake
+    if (pump && now - pumpOnAt >= pumpMs) { setPump(false, now); e = Event::PumpFinished; }
+    if (now - cycleAt >= cycleMs) {   // the next check, while awake
+      cycleAt = now - cycleAt >= 2 * cycleMs ? now : cycleAt + cycleMs;   // the interval was just shortened: start from now
+      pumpDone = false;
+    }
 
     if (reporting) {
       uint32_t waited = now - reportAt;
@@ -110,26 +129,26 @@ struct Controller {
   uint32_t sleepMs(uint32_t now) const {
     if (online || reporting || pump || !pumpDone) return 0;
     uint32_t used = now - cycleAt;
-    return used + 1000 >= CYCLE_MS ? 1000 : CYCLE_MS - used;
+    return used + 1000 >= cycleMs ? 1000 : cycleMs - used;
   }
 
-  uint32_t nextInS(uint32_t now) const {   // until the next hourly cycle
+  uint32_t nextInS(uint32_t now) const {   // until the next check
     uint32_t used = now - cycleAt;
-    return used >= CYCLE_MS ? 0 : (CYCLE_MS - used) / 1000;
+    return used >= cycleMs ? 0 : (cycleMs - used) / 1000;
   }
 
   uint32_t pumpLeftS(uint32_t now) const {
     if (!pump) return 0;
     uint32_t ran = now - pumpOnAt;
-    return ran >= PUMP_RUN_MS ? 0 : (PUMP_RUN_MS - ran + 999) / 1000;
+    return ran >= pumpMs ? 0 : (pumpMs - ran + 999) / 1000;
   }
 
-  // Until this hour's pump run should be over, including a run that is about to start. 0 if done.
+  // Until this cycle's pump run should be over, including a run that is about to start. 0 if done.
   uint32_t pumpUntilS(uint32_t now) const {
     if (pump) return pumpLeftS(now);
     if (pumpDone) return 0;
     uint32_t waited = now - reportAt, wait = reporting && waited < ROUTER_MIN_MS ? ROUTER_MIN_MS - waited : 0;
-    return (wait + PUMP_RUN_MS) / 1000;
+    return (wait + pumpMs) / 1000;
   }
 };
 

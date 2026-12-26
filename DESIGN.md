@@ -1,39 +1,38 @@
 ---
 name: Aqua Regen
-description: A dark dashboard of rounded tiles, led by one plain-language verdict.
+description: A white page with thin lines and one blue accent, led by one plain-language verdict.
 colors:
-  ink: "#0e1122"
-  side: "#161a31"
-  panel: "#1a1f3a"
-  raised: "#262c4e"
-  line: "#343b62"
-  text: "#f4f5ff"
-  soft: "#b3b9da"
-  rest: "#7681bb"
-  cyan: "#20dfe0"
-  blue: "#5b9bff"
-  violet: "#a98bff"
-  pink: "#f06bdc"
-  orange: "#ff9345"
-  green: "#41dd9a"
-  amber: "#ffc85a"
-  action: "#6d3fe0"
-  night: "#06122b"
+  paper: "#ffffff"
+  ink: "#0f1a2b"
+  soft: "#556074"
+  old: "#7c8699"
+  line: "#e2e6ed"
+  wash: "#f4f6fa"
+  blue: "#1558e6"
+  blue-deep: "#0d3fae"
+  warn: "#fff2cc"
+  warn-ink: "#5c4200"
+  error: "#a3271b"
 typography:
   display:
     fontFamily: "Geist, system-ui, sans-serif"
-    fontSize: "3.1rem"
-    fontWeight: 600
-    lineHeight: 1.1
+    fontSize: "4.75rem"
+    fontWeight: 500
+    lineHeight: 1.04
   value:
     fontFamily: "Geist, system-ui, sans-serif"
-    fontSize: "2rem"
-    fontWeight: 600
-    lineHeight: 1.25
+    fontSize: "2.5rem"
+    fontWeight: 400
+    lineHeight: 1.15
   headline:
     fontFamily: "Geist, system-ui, sans-serif"
-    fontSize: "1.1rem"
+    fontSize: "1.35rem"
     fontWeight: 500
+    lineHeight: 1.3
+  detail:
+    fontFamily: "Geist, system-ui, sans-serif"
+    fontSize: "1.2rem"
+    fontWeight: 400
     lineHeight: 1.5
   body:
     fontFamily: "Geist, system-ui, sans-serif"
@@ -43,7 +42,7 @@ typography:
   label:
     fontFamily: "Geist, system-ui, sans-serif"
     fontSize: "0.95rem"
-    fontWeight: 500
+    fontWeight: 400
     lineHeight: 1.5
   chart-label:
     fontFamily: "Geist, system-ui, sans-serif"
@@ -51,112 +50,104 @@ typography:
     fontWeight: 400
     lineHeight: 1.5
 rounded:
-  row: "10px"
-  small-tile: "16px"
-  tile: "22px"
-  shell: "32px"
-  pill: "999px"
+  tag: "6px"
+  control: "8px"
+  dialog: "12px"
 spacing:
-  gap: "20px"
-  gap-phone: "14px"
-  tile: "1.4rem 1.5rem"
+  page: "1120px"
+  gutter: "32px"
+  gutter-phone: "20px"
+  section: "5.5rem"
 components:
-  tile:
-    backgroundColor: "{colors.panel}"
-    rounded: "{rounded.tile}"
-    padding: "{spacing.tile}"
-  button-pump:
-    textColor: "{colors.night}"
-    rounded: "{rounded.pill}"
-    height: "54px"
-  button-pump-running:
-    backgroundColor: "#ffffff"
-    textColor: "{colors.night}"
-  button-pump-disabled:
-    backgroundColor: "{colors.raised}"
+  button-primary:
+    backgroundColor: "{colors.blue}"
+    textColor: "{colors.paper}"
+    rounded: "{rounded.control}"
+    height: "48px"
+  button-primary-hover:
+    backgroundColor: "{colors.blue-deep}"
+  button-plain:
+    backgroundColor: "{colors.paper}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.control}"
+  button-disabled:
+    backgroundColor: "{colors.wash}"
     textColor: "{colors.soft}"
-  segmented-selected:
-    backgroundColor: "{colors.action}"
-    textColor: "#ffffff"
-    rounded: "{rounded.pill}"
+  checks:
+    backgroundColor: "{colors.warn}"
+    textColor: "{colors.warn-ink}"
+    rounded: "{rounded.control}"
 ---
 
 # Design System: Aqua Regen
 
 ## Overview
 
-A dark dashboard based on samples the user supplied: a sidebar, rounded navy tiles and a few bright accents. It should read in seconds on a phone or laptop, to visitors as well as the team.
+A white page with plenty of space, thin lines and one blue accent. The user chose this direction, "light and minimal", to replace a dark dashboard. It should read in seconds on a phone or laptop, to visitors as well as the team.
 
 ## Colors
 
-- **ink** `#0e1122`: Page ground inside the shell.
-- **side** `#161a31`: Sidebar.
-- **panel** `#1a1f3a`: Every tile.
-- **raised** `#262c4e`: Buttons, rows, hover.
-- **line** `#343b62`: Grid lines and empty tracks.
-- **text** `#f4f5ff`: Main text.
-- **soft** `#b3b9da`: Supporting text.
-- **rest** `#7681bb`: Sleep on the hour dial.
-- **cyan** `#20dfe0`: Dissolved solids; sending readings.
-- **blue** `#5b9bff`: Humidity.
-- **violet** `#a98bff`: Selected text. Not used for a reading.
-- **pink** `#f06bdc`: Air pump.
-- **orange** `#ff9345`: Air temperature.
-- **green** `#41dd9a`: Soil moisture; live.
-- **amber** `#ffc85a`: Warnings; current.
-- **action** `#6d3fe0`: Chosen option in a segmented control.
-- **night** `#06122b`: Text on bright fills.
-- **Bright gradient** `#1fe2d6` to `#4a97fb`: the dissolved solids tile and the available pump button.
+- **paper** `#ffffff`: Page background.
+- **ink** `#0f1a2b`: Main text, and the "now" mark.
+- **soft** `#556074`: Supporting text.
+- **old** `#7c8699`: Readings and lines that are out of date.
+- **line** `#e2e6ed`: Dividers, grid lines and empty tracks.
+- **wash** `#f4f6fa`: Controls that can't be used right now.
+- **blue** `#1558e6`: The one accent: links, the main button, the chosen item and every data line.
+- **blue-deep** `#0d3fae`: Blue on hover.
+- **warn** `#fff2cc`: Background for anything that needs attention.
+- **warn-ink** `#5c4200`: Text on warn.
+- **error** `#a3271b`: Sign-in errors.
 
 ### Named Rules
 
-**The One Bright Tile Rule.** Only dissolved solids has a gradient fill. Every other tile is panel navy.
+**The One Accent Rule.** Blue is the only accent. Readings don't get their own colours; their names tell them apart.
 
-**The Same Colour Rule.** A colour means the same thing on its tile, chart, dial and legend. Pink is the air pump on both the dial and the progress bar.
+**The Yellow Means Act Rule.** The warning colour appears only when someone should do something, and always with words. The demo banner is the one exception.
 
 ## Typography
 
-Geist throughout, a plain sans-serif chosen because the user asked for something minimal. Three weights: 400 for text, 500 for labels and headings, 600 for the verdict and values. Numbers in charts and tables line up (tabular figures).
+Geist throughout, chosen because the user asked for something minimal. Weight 400 for text and values, 500 for the verdict, headings and buttons. The verdict shrinks with the screen, to 2.6rem at the smallest. Numbers in the readings, chart and table line up (tabular figures).
 
 ## Layout
 
-A 212px sidebar and a 12-column grid with 20px gaps. From the top: verdict (8) and hour dial (4); readings across the full width; history (8) and weekly bars (4); controls (5) and log (7). Below 1180px the sidebar becomes a top bar. Below 720px everything stacks and the section links are hidden.
+One column, at most 1120px wide. From the top: verdict, five readings in a row, air pump, history chart, then settings and board side by side. Below 980px settings and board stack. Below 720px the readings become two columns with current across the full width, and the pump button fills the width.
 
 ## Elevation & Depth
 
-Flat. Tiles stand out by tone, not shadow. Only the toast has a shadow.
+Flat. Thin lines and space separate things. Only the sign-in dialog and the toast have a shadow, because they float over the page.
 
 ## Shapes
 
-Tiles have 22px corners, small reading tiles 16px, and the outer shell 32px. Buttons and status labels are pills.
+Buttons, selects and the warning box have 8px corners, small tags 6px and the dialog 12px. Readings are divided by lines, not boxed.
 
 ## Components
 
-- **Verdict tile:** status label, verdict, one line of detail, pump button. The button is the bright gradient when it can be used, white while the pump runs, and quiet navy when it can't be used, with the reason beside it.
-- **Hour dial:** 60 marks, one per minute: cyan for sending, pink for the air pump, blue-grey for sleep. A white pointer shows now.
-- **Reading tiles:** buttons that choose what the history chart shows; the chosen one has a border. Dissolved solids and current have a 24-hour line, temperature a 0 to 50 °C gauge, humidity a ring, and soil 12 hourly blocks, filled when wet. All five are the same size on a laptop; on a phone, current takes the full width.
-- **History chart:** a smooth line that never passes the real readings, over a fading fill. Gaps in the data stay gaps. Pointer, touch and arrow keys show exact values.
-- **Weekly bars:** how many hours of each day have readings, out of 24.
-- **Developer mode:** an Off and On pair. Text beneath says when the change takes effect.
+- **Verdict:** a dot with the link state, the verdict, one line of detail, and a "What to check" link when something is wrong.
+- **Readings:** buttons that choose what the history chart shows. The chosen one has a blue line on top and a blue name. Each has a line for its last 24 hours.
+- **Air pump:** state, button, and a bar for one cycle: the pump run in blue and a dark mark for now. The button is blue when it can be used, outlined while the pump runs, and grey when it can't be used, with the reason beside it.
+- **History chart:** a smooth line that never passes the real readings, with no fill. Gaps in the data stay gaps. Pointer, touch and arrow keys show exact values, and "Show as a table" lists them.
+- **Settings:** two selects and a switch. Text beneath says when a change takes effect. They are locked until an operator signs in.
+- **Board:** what to check, restarts, Wi-Fi signal and firmware.
 
-**The Real Picture Rule.** Every small drawing in a tile shows a real value or saved history. None is decoration.
+**The Real Picture Rule.** Every line and bar shows a real value, saved history or the board's own schedule. None is decoration.
 
-**The Old Data Rule.** Offline turns readings and the chart grey and dashes the chart line.
+**The Old Data Rule.** When the board is offline, readings and lines turn grey and the chart line is dashed.
 
 ## Do's and Don'ts
 
 ### Do:
 
 - Open with the verdict: one short sentence that says whether all is well.
-- Give each reading its own colour and use it everywhere that reading appears.
-- Say when a reading was taken, and turn its colours grey when it is old.
+- Say when a reading was taken.
 - Show sleep as normal, with the time of the next check.
-- Write "No reading" when a sensor is missing.
+- Write "No reading" when a sensor is missing, and say which wires to check.
+- Show what the board confirmed, not what was clicked.
 
 ### Don't:
 
-- Don't fill the main tile with a gradient or a strong colour; the user rejected purple and teal there.
-- Don't add a second bright tile beside dissolved solids.
+- Don't add gradients, dark panels or a second accent colour.
+- Don't put readings in cards.
 - Don't label temperature, humidity or dissolved solids good or bad; no target ranges exist.
 - Don't give soil moisture a percentage; the sensor only says wet or dry.
 - Don't draw cartoons or a picture of the setup.

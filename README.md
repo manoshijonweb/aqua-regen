@@ -1,6 +1,6 @@
 # Aqua Regen live
 
-An ESP32 wakes every hour, sends its sensor readings to Firebase, runs an air pump for 12 minutes to add air to the water, and goes back to sleep. A web page shows the readings. Approved people can run the pump while the board is awake and switch on developer mode for updates.
+An ESP32 wakes every hour, sends its sensor readings to Firebase, runs an air pump for 12 minutes to add air to the water, and goes back to sleep. A web page shows the readings. Approved people can run the pump while the board is awake, change how long it runs and how often the board checks, and switch on developer mode for updates.
 
 To try the page before setting anything up, run `npx serve web` in this folder and open the address it prints. It shows made-up demo readings until Firebase is configured.
 
@@ -49,7 +49,7 @@ Libraries: DHT sensor library, Adafruit Unified Sensor, INA226 (Rob Tillaart), W
 2. A setup page opens. If it doesn't, go to `http://192.168.4.1`.
 3. Choose **Configure WiFi**, pick your network and enter its password.
 
-The network must be 2.4 GHz and must not need a browser login page. The ESP32 remembers it. To change it, send `w` in the Serial Monitor. The setup hotspot opens only after power-on or pressing EN, when the saved network can't be joined. It doesn't open on hourly wake-ups.
+The network must be 2.4 GHz and must not need a browser login page. The ESP32 remembers it. To change it, send `w` in the Serial Monitor. The setup hotspot opens only after power-on or pressing EN, when the saved network can't be joined. It doesn't open when the board wakes from sleep.
 
 Relay 1 switches the router that gives the ESP32 its internet, so choose **that router's** network.
 
@@ -63,11 +63,12 @@ In PowerShell, in this folder:
 powershell -ExecutionPolicy Bypass -File firmware\update-online.ps1
 ```
 
-It builds the firmware and uploads it to the database. The board downloads it at its next hourly wake-up, or within a minute if it's awake, then restarts with it. Under **Controls**, the web page shows the version the board runs and whether a new one is waiting.
+It builds the firmware and uploads it to the database. The board downloads it at its next wake-up, or within a minute if it's awake, then restarts with it. Under **Board**, the web page shows the version the board runs and whether a new one is waiting.
 
 - It needs Node.js and, once, `npx firebase-tools login` with the Google account that owns the Firebase project.
-- The board reads its hour's sensors and sends them first, then downloads the update (about 1.4 MB of data) before running the pump.
+- The board reads its sensors and sends them first, then downloads the update (about 1.4 MB of data) before running the pump.
 - **If the new firmware can't reach Firebase,** the board goes back to the previous one by itself and doesn't try that upload again. The page says so. Fix the problem and upload again.
+- **If the board loses power during the download,** it tries again when it restarts. After three interrupted downloads it stops trying that upload, and the page says the board kept restarting. If its power is unreliable, update over Wi-Fi instead.
 - The uploaded file contains the passwords from `secrets.h`. The database rules let only the board's account read it.
 
 The board must already run firmware that has this feature. Install it once over Wi-Fi or USB, as below.
@@ -77,7 +78,7 @@ The board must already run firmware that has this feature. Install it once over 
 The board must be awake, and the computer must be on the same network as the board.
 
 1. Wake the board in one of two ways:
-   - **Developer mode:** sign in to the web page and switch it on. It takes effect at the next hourly wake-up, then keeps the board awake until you switch it off.
+   - **Developer mode:** sign in to the web page and switch it on. It takes effect at the next wake-up, then keeps the board awake until you switch it off.
    - **EN button:** press it on the board. The board stays awake for 10 minutes.
 2. When the page says **Live**, run:
 
@@ -103,20 +104,29 @@ The pump is off during an update. If an update fails, the board keeps the firmwa
 | INA226 SDA | **26** |
 | INA226 SCL | **25** |
 
-## What happens every hour
+## What happens at each check
 
 1. The board wakes and switches the router on.
 2. It connects and sends its readings. The router stays on for at least 1 minute. If the board can't connect within 4 minutes, it carries on without sending.
 3. The router goes off and the air pump runs for 12 minutes.
 4. The board sleeps until one hour after it last woke.
 
+Signed-in operators can change both times under **Settings** on the web page:
+
+| Setting | Choices | Normal |
+|---|---|---|
+| Air pump time | 5 to 15 minutes | 12 minutes |
+| Check the sensors | every 30 minutes, hour or 2 hours | every hour |
+
+The board picks up a change within seconds if it's awake, or at its next wake-up. It remembers the settings when it has no internet.
+
 - **After power-on or EN,** the board stays awake for 10 minutes.
-- **In developer mode,** the board and router stay on, and the pump still runs for 12 minutes every hour.
-- **The pump button** on the page works only while the board is awake. The pump never runs longer than 12 minutes at a time.
+- **In developer mode,** the board and router stay on, and the pump still runs at each check.
+- **The pump button** on the page works only while the board is awake. The pump never runs longer than 15 minutes at a time.
 - **After a crash or a drop in power,** the board skips one pump run.
 - Web commands older than 15 seconds are ignored.
 
-Timings are at the top of `firmware/aqua_regen/control_logic.h`.
+The other timings are at the top of `firmware/aqua_regen/control_logic.h`.
 
 ## If something is wrong
 
@@ -132,7 +142,9 @@ Open the Serial Monitor at 115200 baud. Each report ends its first line with `ne
 | Firebase error mentioning permission | The ESP32 user's `device` role, and that the rules were deployed |
 | The page says the board missed its check | Power to the board, and that the router has internet |
 | `aqua-regen.local` not found, or the update gets no answer | The board is asleep. Wake it as in step 5, or use the update over the internet |
-| Dissolved solids and soil moisture both say "No reading" | 5 V and GND to those two sensors, the transistor switch on 27, and the TDS signal wire on 32 |
+| Dissolved solids and soil moisture both say "No reading" | 5 V and GND to those two sensors, and the transistor switch on 27 |
+| Only dissolved solids says "No reading" | The TDS signal wire on 32 and the probe's plug |
+| The page says the board keeps restarting | A stronger 5 V supply or another cable. Restarts from installing firmware aren't counted |
 | `INA226: NOT FOUND` | SDA on 26, SCL on 25, 3.3 V and GND |
 
 ## Tests

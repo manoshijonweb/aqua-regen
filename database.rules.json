@@ -39,6 +39,8 @@
           ".write": "auth != null && root.child('roles').child(auth.uid).val() === 'operator'",
           ".validate": "newData.hasChildren(['developer', 'ts', 'uid'])",
           "developer": { ".validate": "newData.isBoolean()" },
+          "pumpMin": { ".validate": "newData.isNumber() && newData.val() >= 5 && newData.val() <= 15 && newData.val() % 1 === 0" },
+          "cycleMin": { ".validate": "newData.val() === 30 || newData.val() === 60 || newData.val() === 120" },
           "ts": { ".validate": "newData.val() === now" },
           "uid": { ".validate": "newData.val() === auth.uid" },
           "$other": { ".validate": false }

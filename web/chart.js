@@ -1,4 +1,4 @@
-import { METRICS, GAP_MS, segments, niceScale } from "./model.js";
+import { METRICS, segments, thin, niceScale, rounded } from "./model.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (name, attrs, text) => {
@@ -11,7 +11,7 @@ const el = (name, attrs, text) => {
 const when = (ts, long) => new Date(ts).toLocaleString([], { ...(long && { weekday: "short" }), hour: "numeric", minute: "2-digit" });
 
 export const valueText = (key, v) =>
-  key === "wet" ? (v ? "Wet" : "Dry") : `${v.toFixed(METRICS[key].digits)} ${METRICS[key].unit}`;
+  key === "wet" ? (v ? "Wet" : "Dry") : `${rounded(v, METRICS[key].digits)} ${METRICS[key].unit}`;
 
 // A smooth line through every point that never goes above or below the readings (monotone cubic)
 export function curve(p) {
@@ -28,6 +28,22 @@ export function curve(p) {
   return d;
 }
 
+const steps = (p) => p.map((q, i) => i ? `H${q.x}V${q.y}` : `M${q.x} ${q.y}`).join("");   // wet or dry has nothing in between
+
+// The small line under a reading: the same history, without scales
+export function drawSpark(box, history, key, from, to, gap) {
+  const runs = segments(history.filter((p) => p.ts >= from && p.ts <= to), key, gap).map((r) => thin(r, (to - from) / 60));
+  const vs = runs.flat().map((p) => p.v);
+  if (!vs.length) { box.replaceChildren(el("svg", { class: "spark" })); return; }
+  const s = key === "wet" ? { lo: 0, hi: 1 } : niceScale(Math.min(...vs), Math.max(...vs), METRICS[key].min, METRICS[key].span);
+  const svg = el("svg", { class: "spark", viewBox: "0 0 200 40", preserveAspectRatio: "none", "aria-hidden": "true" });
+  for (const run of runs) {
+    const p = run.map((q) => ({ x: (q.ts - from) / (to - from) * 200, y: 37 - (q.v - s.lo) / (s.hi - s.lo) * 34 }));
+    svg.append(el("path", { d: p.length === 1 ? `M${p[0].x} ${p[0].y}h.01` : key === "wet" ? steps(p) : curve(p) }));
+  }
+  box.replaceChildren(svg);
+}
+
 export function createChart(box) {
   let points = [], geo = null, at = -1;
   const tip = document.createElement("div");
@@ -40,10 +56,10 @@ export function createChart(box) {
   }
 
   // Draws one reading and returns the points shown, oldest first.
-  function draw(history, key, from, to, emptyText) {
+  function draw(history, key, from, to, gap, emptyText) {
     at = -1;
     // Points just before the start are drawn too, so the line reaches the left edge
-    const runs = segments(history.filter((p) => p.ts >= from - GAP_MS && p.ts <= to), key);
+    const runs = segments(history.filter((p) => p.ts >= from - gap && p.ts <= to), key, gap).map((r) => thin(r, (to - from) / 240));
     points = runs.flat().filter((p) => p.ts >= from);
     box.setAttribute("aria-label", `${METRICS[key].name} history`);
     box.setAttribute("role", points.length ? "slider" : "img");
@@ -59,39 +75,36 @@ export function createChart(box) {
       return points;
     }
 
-    const w = box.clientWidth, h = box.clientHeight, L = 46, R = 14, T = 14, B = 34;
+    const w = box.clientWidth, h = box.clientHeight, L = key === "wet" ? 34 : 44, R = 8, T = 10, B = 34;
     const vs = points.map((p) => p.v);
     const s = key === "wet" ? { lo: -0.12, hi: 1.12, ticks: [0, 1] }
       : niceScale(Math.min(...vs), Math.max(...vs), METRICS[key].min, METRICS[key].span);
     const x = (t) => L + (t - from) / (to - from) * (w - L - R);
     const y = (v) => T + (s.hi - v) / (s.hi - s.lo) * (h - T - B);
     const svg = el("svg", { viewBox: `0 0 ${w} ${h}`, "aria-hidden": "true" });
-    const defs = el("defs", {}), fade = el("linearGradient", { id: "fade", x1: 0, y1: 0, x2: 0, y2: 1 }), clip = el("clipPath", { id: "plot" });
-    fade.append(el("stop", { offset: 0, "stop-opacity": 0.5 }), el("stop", { offset: 1, "stop-opacity": 0.02 }));
+    const defs = el("defs", {}), clip = el("clipPath", { id: "plot" });
     clip.append(el("rect", { x: L, y: 0, width: w - L - R, height: h }));
-    defs.append(fade, clip);
+    defs.append(clip);
     svg.append(defs);
 
     for (const t of s.ticks) {
       svg.append(el("line", { class: "grid", x1: L, x2: w - R, y1: y(t), y2: y(t) }),
-        el("text", { x: L - 10, y: y(t) + 5, "text-anchor": "end" }, key === "wet" ? (t ? "Wet" : "Dry") : String(t)));
+        el("text", { x: 0, y: y(t) + 5 }, key === "wet" ? (t ? "Wet" : "Dry") : String(t)));
     }
-    const steps = w > 600 ? 4 : 2;
-    for (let i = 0; i <= steps; i++) {
-      const t = from + (to - from) * i / steps;
-      svg.append(el("line", { class: "grid", x1: x(t), x2: x(t), y1: T, y2: h - B }),
-        el("text", { x: x(t), y: h - 10, "text-anchor": i === 0 ? "start" : i === steps ? "end" : "middle" }, when(t, to - from > 1e8)));
+    const marks = w > 600 ? 4 : 2;
+    for (let i = 0; i <= marks; i++) {
+      const t = from + (to - from) * i / marks;
+      svg.append(el("text", { x: x(t), y: h - 6, "text-anchor": i === 0 ? "start" : i === marks ? "end" : "middle" }, i === marks ? "Now" : when(t, to - from > 1e8)));
     }
     const plot = el("g", { "clip-path": "url(#plot)" });
     for (const run of runs) {
       const p = run.map((q) => ({ x: x(q.ts), y: y(q.v) }));
       if (p.length === 1) { plot.append(el("circle", { class: "point", cx: p[0].x, cy: p[0].y, r: 4 })); continue; }
-      const d = key === "wet" ? p.map((q, i) => i ? `H${q.x}V${q.y}` : `M${q.x} ${q.y}`).join("") : curve(p);
-      plot.append(el("path", { class: "area", d: `${d}V${h - B}H${p[0].x}Z` }), el("path", { class: "series", d }));
+      plot.append(el("path", { class: "series", d: key === "wet" ? steps(p) : curve(p) }));
     }
     svg.append(plot);
     const end = points[points.length - 1];   // the newest reading stands out
-    svg.append(el("circle", { class: "halo", cx: x(end.ts), cy: y(end.v), r: 11 }), el("circle", { class: "point", cx: x(end.ts), cy: y(end.v), r: 5 }));
+    svg.append(el("circle", { class: "point", cx: x(end.ts), cy: y(end.v), r: 5 }));
 
     const cross = el("line", { class: "cross", y1: T, y2: h - B, visibility: "hidden" });
     const dot = el("circle", { class: "point", r: 6, visibility: "hidden" });

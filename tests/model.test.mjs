@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { METRICS, readMetric, linkState, segments, niceScale, controlBlock, accountBlock, developerText, firmwareText, ago, duration, verdict } from "../web/model.js";
+import { METRICS, readMetric, linkState, segments, niceScale, controlBlock, accountBlock, developerText, firmwareText, ago, duration, verdict, planOf, gapMs, everyText, thin, restarts, checks, settingText, cycleParts } from "../web/model.js";
 
 test("missing or bad values are never shown as a number", () => {
   for (const live of [undefined, null, {}, { tempC: null }, { tempC: NaN }]) assert.equal(readMetric("tempC", live).text, "No reading");
   assert.equal(readMetric("wet", {}).text, "No reading");
   assert.equal(readMetric("mA", { mA: 0 }).text, "0");
+  assert.equal(readMetric("mA", { mA: -0.2 }).text, "0");   // never "-0"
+  assert.equal(readMetric("mA", { mA: -3 }).text, "-3");
 });
 test("power and voltage are not on the page, current is", () => { assert.deepEqual(Object.keys(METRICS), ["tempC", "hum", "wet", "tdsPpm", "mA"]); });
 test("values format with their units", () => {
@@ -75,4 +77,46 @@ test("firmware row says what is running and what is waiting", () => {
   assert.match(f({ version: "abc1234", nextInS: 600 }, { md5: "def5678aaaa" }, "asleep"), /next wake-up/);
   assert.match(f({ version: "abc1234", update: "Update failed, kept the old firmware" }, { md5: "def5678aaaa" }), /went back to abc1234/);
   assert.match(f({ version: "abc1234", update: "Update download failed, will retry" }, { md5: "def5678aaaa" }), /didn't finish/);
+});
+test("firmware row explains an update that was given up, and one in progress", () => {
+  const f = (update) => firmwareText({ live: { ...full, version: "abc1234", update }, offer: { md5: "def5678aaaa" }, link: "live" });
+  assert.match(f("Update stopped, the board kept restarting"), /lost power.*Fix its power supply/); assert.match(f("Installing"), /Installing version def5678/);
+});
+test("a board that goes quiet to install firmware is not called offline", () => {
+  const s = (age, update = "Installing") => linkState({ live: { ...full, developer: true, update }, now: age, browserOnline: true }).state;
+  assert.equal(s(5000), "live"); assert.equal(s(120000), "updating"); assert.equal(s(16 * 60000), "offline"); assert.equal(s(120000, "Up to date"), "offline");
+  assert.match(verdict({ live: { ...full, update: "Installing" }, link: "updating", now: 1000 }).title, /Updating/);
+  assert.match(controlBlock({ user: {}, role: "operator", link: "updating" }), /installing/);
+});
+test("the page follows the board's own pump time and check interval", () => {
+  assert.deepEqual(planOf({}), { pumpMin: 12, cycleMin: 60 }); assert.deepEqual(planOf({ pumpMin: 5, cycleMin: 120 }), { pumpMin: 5, cycleMin: 120 }); assert.deepEqual(planOf(null), { pumpMin: 12, cycleMin: 60 });
+  assert.deepEqual([30, 60, 120].map(everyText), ["every 30 minutes", "every hour", "every 2 hours"]);
+  assert.equal(gapMs({ cycleMin: 30 }), 90 * 60000); assert.equal(gapMs({ cycleMin: 120 }), 180 * 60000);
+  assert.equal(segments([{ ts: 0, mA: 1 }, { ts: 2 * H, mA: 1 }], "mA", 3 * H).length, 1);
+});
+test("a changed setting says when the board will use it", () => {
+  const s = (wanted, used, link) => settingText({ wanted, used, live: full, link, help: "How long it runs." });
+  assert.equal(s(12, 12, "live"), "How long it runs."); assert.match(s(10, 12, "live"), /few seconds/); assert.match(s(10, 12, "asleep"), /next check, at about/); assert.match(s(10, 12, "offline"), /back online/);
+});
+test("the cycle bar places the pump run and now", () => {
+  const c = (x, now) => cycleParts({ ...full, nextInS: 3600, pumpUntilS: 780, ...x }, now);
+  const a = c({}, 0); assert.equal(Math.round(a.pumpFrom * 60), 1); assert.equal(Math.round(a.pumpTo * 60), 13); assert.equal(a.at, 0);
+  assert.equal(c({}, H / 2).at, 0.5); assert.equal(c({}, 2 * H).at, 1); assert.equal(cycleParts({ ts: 0 }, 0), null);
+  const m = c({ relay2: true, pumpUntilS: 720, nextInS: 1800 }, 0); assert.ok(Math.abs(m.pumpFrom - 0.5) < 0.01 && Math.abs(m.pumpTo - 0.7) < 0.01);   // started by hand, mid-cycle
+});
+test("long histories are thinned to real readings, gaps kept", () => {
+  const run = Array.from({ length: 1000 }, (_, i) => ({ ts: i * 60000, v: i % 7 })), t = thin(run, 30 * 60000);
+  assert.ok(t.length <= 35 && t.every((p) => run.includes(p))); assert.equal(t.at(-1), run.at(-1));
+  const few = [{ ts: 0, v: 1 }, { ts: H, v: 2 }]; assert.deepEqual(thin(few, 1000), few);
+});
+test("restarts are counted over one day and change the verdict", () => {
+  const now = 100 * H, h = [{ ts: now - 30 * H, boot: "power" }, { ts: now - H, boot: "power" }, { ts: now - 2 * H, boot: "voltage" }, { ts: now - 3 * H, boot: "software" }, { ts: now }];
+  assert.equal(restarts(h, now), 2);
+  assert.equal(verdict({ live: full, link: "live", now: 0, restarts: 2 }).title, "All is well"); assert.match(verdict({ live: full, link: "live", now: 0, restarts: 3 }).title, /keeps restarting/);
+});
+test("what to check names the likely wire", () => {
+  const c = (x, r = 0) => checks({ live: { ...full, rssi: -60, ...x }, restarts: r }).join(" ");
+  assert.equal(c({}), ""); assert.match(c({ wet: undefined, tdsPpm: undefined }), /5 V and ground/); assert.match(c({ tdsPpm: undefined }), /too weak.*pin 32/);
+  assert.equal(c({ wet: undefined, tdsPpm: undefined, sensorPower: false }), ""); assert.match(c({ tempC: undefined }), /pin 33/); assert.match(c({ mA: undefined }), /pins 26 and 25/);
+  assert.match(c({}, 3), /3 times/); assert.match(c({ rssi: -85 }), /Wi-Fi/);
 });

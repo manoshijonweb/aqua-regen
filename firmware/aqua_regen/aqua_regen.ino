@@ -1,7 +1,8 @@
 /*
-  Aqua Regen - hourly firmware (built on the "all sensors + relays test" sketch)
-  Each hour: wakes, switches the router on, sends the readings to Firebase, switches
-  the router off, runs the air pump for 12 minutes, then sleeps. Relay module is active HIGH.
+  Aqua Regen firmware (built on the "all sensors + relays test" sketch)
+  Each check: wakes, switches the router on, sends the readings to Firebase, switches
+  the router off, runs the air pump, then sleeps. Relay module is active HIGH.
+  A check every hour and 12 minutes of air pump, unless changed on the web page.
 
   Stays awake for 10 minutes after power-on or the EN button, and for as long as
   developer mode is on (the switch on the web page). Wi-Fi updates need it awake.
@@ -66,7 +67,7 @@ void writeRelays() {
   if (control.pump != shownPump) {
     shownPump = control.pump;
     esp_timer_stop(pumpCutoff);
-    if (shownPump && esp_timer_start_once(pumpCutoff, (uint64_t)(ctl::PUMP_RUN_MS + 2000) * 1000) != ESP_OK) {
+    if (shownPump && esp_timer_start_once(pumpCutoff, (uint64_t)(ctl::PUMP_MAX_MS + 2000) * 1000) != ESP_OK) {
       control.setPump(false, millis()); shownPump = false;   // no cut-off, no pump
     }
     digitalWrite(RELAY2_PIN, shownPump ? RELAY_ON : RELAY_OFF);
@@ -124,6 +125,7 @@ void handleSerial(char c) {
 
 void runControl() {
   uint32_t now = millis();
+  control.setPlan(cloudPlan());
   if (control.setDeveloper(cloudDeveloper(), now)) cloudClearReported();
   bool wasOnline = control.online;
   ctl::Event e = control.tick(now, cloudReported(), cloudSetupInUse());
@@ -132,7 +134,7 @@ void runControl() {
     cloudStop();
   }
   writeRelays();
-  if (e == ctl::Event::PumpStarted)  Serial.println("   (hourly air pump run started)");
+  if (e == ctl::Event::PumpStarted)  Serial.println("   (air pump run started)");
   if (e == ctl::Event::PumpFinished) Serial.println("   (air pump run finished)");
 }
 
@@ -161,6 +163,7 @@ void readAndReport() {
   runControl();   // the readings above took ~0.2 s
   r.sensorPower = control.sensorPower; r.developer = control.developer;
   r.router = control.router; r.pump = control.pump; r.pumpLeftS = control.pumpLeftS(millis()); r.pumpUntilS = control.pumpUntilS(millis()); r.nextInS = control.nextInS(millis());
+  r.plan = cloudPlan();
   cloudPublish(r);
 
   Serial.printf("\n#%lu   developer mode %s | relay1 (router) %s | relay2 (pump) %s | network: %s\n", ++n,
@@ -194,7 +197,7 @@ void setup() {
 
   Serial.begin(115200);
   delay(1000);
-  Serial.println("\n========= Aqua Regen: hourly firmware =========");
+  Serial.println("\n========= Aqua Regen =========");
   Serial.println("2 air pump, 1 router, 0 relays off, s sensor power, i I2C scan, w forget Wi-Fi");
   dht.begin();
   Wire.begin(INA_SDA, INA_SCL);
@@ -204,16 +207,17 @@ void setup() {
   esp_reset_reason_t why = esp_reset_reason();
   bool hourly = why == ESP_RST_DEEPSLEEP;
   bool crashed = why == ESP_RST_BROWNOUT || why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
-  Serial.printf(">> Started by: %s\n", hourly ? "the hourly timer" : why == ESP_RST_BROWNOUT ? "LOW VOLTAGE (check the power supply); skipping one pump run"
+  Serial.printf(">> Started by: %s\n", hourly ? "the timer" : why == ESP_RST_BROWNOUT ? "LOW VOLTAGE (check the power supply); skipping one pump run"
                 : crashed ? "a fault; skipping one pump run" : "power-on, EN or an update; staying awake for 10 minutes");
   control.start(millis(), !hourly && !crashed, crashed);
   writeRelays();          // router on
-  cloudBegin(!hourly && !crashed);
+  cloudBegin(!hourly && !crashed, hourly ? "timer" : why == ESP_RST_BROWNOUT ? "voltage" : crashed ? "fault" : why == ESP_RST_SW ? "software" : "power");
+  control.setPlan(cloudPlan());
   show();
   enableLoopWDT();   // restart (relays off) if loop() ever hangs
 }
 
-// Everything off until the next hour. The board restarts from setup() when it wakes.
+// Everything off until the next check. The board restarts from setup() when it wakes.
 void goToSleep(uint32_t ms) {
   if (cloudTrial()) {   // new firmware never reached Firebase: go back to the old one
     Serial.println(">> New firmware didn't get online, going back to the previous one");

@@ -1,5 +1,6 @@
 // Run: see README, "Tests".
 #include "../firmware/aqua_regen/control_logic.h"
+#include <initializer_list>
 #include <stdio.h>
 using namespace ctl;
 static int failed = 0, passed = 0;
@@ -70,6 +71,33 @@ int main() {
   { // works across the 49-day millis() rollover
     uint32_t s = 0xFFFFFFFFu - 30000; Controller c; c.start(s, false, false); c.tick(s + MIN, true, false); CHECK(c.pump);
     c.tick(s + MIN + PUMP_RUN_MS, true, false); CHECK(!c.pump); CHECK(c.sleepMs(s + MIN + PUMP_RUN_MS) == H - MIN - PUMP_RUN_MS); }
+
+  { // settings from the page: only allowed values get through
+    Plan d; CHECK(d.pumpMin == 12 && d.cycleMin == 60);
+    CHECK(safePlan(5, 30).pumpMin == 5 && safePlan(5, 30).cycleMin == 30); CHECK(safePlan(15, 120).pumpMin == 15 && safePlan(15, 120).cycleMin == 120);
+    for (int bad : {-1, 0, 4, 16, 720, 100000}) CHECK(safePlan(bad, 60).pumpMin == 12);
+    for (int bad : {-1, 0, 1, 29, 45, 61, 240}) CHECK(safePlan(12, bad).cycleMin == 60);
+    CHECK(CONNECT_MAX_MS + PUMP_MAX_MS < 30 * MIN); }                             // the longest run still fits the shortest cycle
+
+  { // a 5-minute run every 30 minutes
+    Controller c; c.start(0, false, false); c.setPlan(safePlan(5, 30)); CHECK(c.pumpUntilS(0) == 360); CHECK(c.nextInS(0) == 1800);
+    c.tick(MIN, true, false); CHECK(c.pump && c.pumpLeftS(MIN) == 300); CHECK(c.tick(6 * MIN, true, false) == Event::PumpFinished); CHECK(!c.pump);
+    CHECK(c.sleepMs(6 * MIN) == 24 * MIN); }
+
+  { // a 15-minute run every 2 hours, awake: the next run starts at 2 hours, not 1
+    Controller c; c.start(0, false, false); c.setPlan(safePlan(15, 120)); c.setDeveloper(true, 0); c.tick(MIN, true, false); CHECK(c.pump);
+    c.tick(16 * MIN, true, false); CHECK(!c.pump); c.tick(H, true, false); CHECK(!c.pump); CHECK(c.tick(2 * H, true, false) == Event::PumpStarted); }
+
+  { // changed during a run: shorter ends it, longer extends it, never past the hard limit
+    Controller c; c.start(0, false, false); c.tick(MIN, true, false); c.setPlan(safePlan(5, 60)); CHECK(c.tick(7 * MIN, true, false) == Event::PumpFinished);
+    Controller k; k.start(0, false, false); k.tick(MIN, true, false); k.setPlan(safePlan(15, 60)); k.tick(15 * MIN, true, false); CHECK(k.pump); k.tick(16 * MIN, true, false); CHECK(!k.pump); }
+
+  { // changed from 2 hours to 30 minutes long after the last check: due now, no burst of catch-up runs
+    Controller c; c.start(0, false, false); c.setPlan(safePlan(12, 120)); c.setDeveloper(true, 0); c.tick(MIN, true, false); c.tick(13 * MIN, true, false); CHECK(!c.pump);
+    c.setPlan(safePlan(12, 30)); CHECK(c.tick(100 * MIN, true, false) == Event::PumpStarted); CHECK(c.nextInS(100 * MIN) == 1800);
+    c.tick(112 * MIN, true, false); CHECK(!c.pump); c.tick(113 * MIN, true, false); CHECK(!c.pump); }
+
+  CHECK(mayDownload(0)); CHECK(mayDownload(2)); CHECK(!mayDownload(3)); CHECK(!mayDownload(200));   // no endless restart loop
 
   { // water sensor
     CHECK(tdsPpm(0, 25) == 0); CHECK(tdsPpm(-5, 25) == 0);                       // 0 V is 0 ppm

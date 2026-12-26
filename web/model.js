@@ -1,7 +1,8 @@
 // Pure rules for what the page says. No browser or Firebase calls, so it can be tested.
 export const OFFLINE_AFTER_MS = 10000;
 export const WAKE_GRACE_MS = 600000; // a wake-up this late counts as missed
-export const GAP_MS = 5400000; // hourly points are joined; a missed hour is drawn as a gap
+export const UPDATE_MAX_MS = 900000; // a board that is installing firmware is quiet for a few minutes
+const DAY_MS = 86400000;
 
 // span: the smallest range a chart may show, so sensor noise never looks like a swing
 export const METRICS = {
@@ -14,6 +15,9 @@ export const METRICS = {
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 
+// toFixed alone turns -0.2 into "-0"
+export const rounded = (v, digits) => v.toFixed(digits).replace(/^-(0(\.0*)?)$/, "$1");
+
 export function readMetric(key, live) {
   const m = METRICS[key];
   const v = live?.[key];
@@ -23,7 +27,7 @@ export function readMetric(key, live) {
       : { ok: false, text: "No reading", unit: "" };
   }
   if (!isNum(v)) return { ok: false, text: "No reading", unit: "" };
-  return { ok: true, text: v.toFixed(m.digits), unit: m.unit };
+  return { ok: true, text: rounded(v, m.digits), unit: m.unit };
 }
 
 const num = (v) => isNum(v) ? v : 0;
@@ -34,12 +38,19 @@ export const duration = (s) => s < 60 ? `${s} s` : `${Math.ceil(s / 60)} min`;
 export const wakeAt = (live) => isNum(live?.nextInS) && live.developer !== true ? live.ts + live.nextInS * 1000 : null;
 export const pumpEnd = (live) => isNum(live?.ts) ? live.ts + num(live.pumpUntilS) * 1000 : 0;
 
+// The settings the board says it is using
+export const planOf = (live) => ({ pumpMin: isNum(live?.pumpMin) ? live.pumpMin : 12, cycleMin: isNum(live?.cycleMin) ? live.cycleMin : 60 });
+export const everyText = (cycleMin) => cycleMin === 60 ? "every hour" : cycleMin > 60 ? `every ${cycleMin / 60} hours` : `every ${cycleMin} minutes`;
+// Points from neighbouring checks are joined; a missed check is drawn as a gap
+export const gapMs = (live) => Math.max(90, planOf(live).cycleMin * 1.5) * 60000;
+
 export function linkState({ live, now, browserOnline }) {
   if (!browserOnline) return { state: "offline", text: "This page has lost its connection. Reconnecting." };
   if (live === undefined) return { state: "waiting", text: "Connecting" };
   if (!live || !isNum(live.ts)) return { state: "offline", text: "No readings received from the ESP32 yet" };
   const age = now - live.ts, wake = wakeAt(live);
   if (age <= OFFLINE_AFTER_MS) return { state: "live", text: "Live" };
+  if (live.update === "Installing" && age < UPDATE_MAX_MS) return { state: "updating", text: "Installing new firmware" };
   if (wake !== null && now <= wake + WAKE_GRACE_MS) {
     return { state: "asleep", text: now < wake ? `Asleep until about ${clock(wake)}` : "Waking up" };
   }
@@ -55,16 +66,30 @@ export function ago(ms) {
 }
 
 // Splits history into runs so missing time is never joined by a line.
-export function segments(points, key) {
+export function segments(points, key, gap = 5400000) {
   const out = [];
   let run = [];
   for (const p of points) {
     const v = key === "wet" ? (typeof p.wet === "boolean" ? Number(p.wet) : null) : p[key];
     if (!isNum(v)) { if (run.length) out.push(run); run = []; continue; }
-    if (run.length && p.ts - run[run.length - 1].ts > GAP_MS) { out.push(run); run = []; }
+    if (run.length && p.ts - run[run.length - 1].ts > gap) { out.push(run); run = []; }
     run.push({ ts: p.ts, v });
   }
   if (run.length) out.push(run);
+  return out;
+}
+
+// At most one point per stretch of time, so a week of minute readings stays quick to draw.
+// Each one kept is a real reading (the middle one of its stretch), and the newest always stays.
+export function thin(run, every) {
+  if (run.length < 3) return run;
+  const out = [], newest = run[run.length - 1];
+  for (let i = 0; i < run.length;) {
+    const slot = Math.floor(run[i].ts / every), group = [];
+    while (i < run.length && Math.floor(run[i].ts / every) === slot) group.push(run[i++]);
+    out.push(group.sort((a, b) => a.v - b.v)[group.length >> 1]);
+  }
+  if (out[out.length - 1] !== newest) out[out.length - 1] = newest;
   return out;
 }
 
@@ -88,7 +113,7 @@ export function niceScale(min, max, floor, span = 2) {
 // Why the pump button can't be used, or null if it can.
 export function controlBlock({ user, role, link }) {
   return accountBlock({ user, role }) ?? (link === "live" ? null
-    : link === "asleep" ? "The pump button works while the board is awake." : "The pump button is off until the ESP32 is back online.");
+    : link === "asleep" ? "The pump button works while the board is awake." : link === "updating" ? "The board is installing new firmware." : "The pump button is off until the ESP32 is back online.");
 }
 
 // Developer mode can be switched at any time: the board reads the switch when it wakes.
@@ -106,7 +131,14 @@ export function developerText({ wanted, live, link }) {
   if (wanted && link === "asleep") return `Switches on at the next wake-up, at about ${clock(wakeAt(live))}. To wake the board now, press its EN button.`;
   if (wanted) return "Switches on when the ESP32 is back online.";
   if (on) return "Switching off. The board will sleep in a minute or two.";
-  return "Off. The board sleeps between hourly checks.";
+  return "Off. The board sleeps between checks.";
+}
+
+// Under a setting: what it does, or when the board will start using a change
+export function settingText({ wanted, used, live, link, help }) {
+  if (wanted === used) return help;
+  if (link === "live") return "Saved. The board uses it within a few seconds.";
+  return link === "asleep" ? `Saved. The board uses it from its next check, at about ${clock(wakeAt(live))}.` : "Saved. The board uses it when it's back online.";
 }
 
 // Which firmware the board runs, and whether an uploaded one is waiting for it
@@ -115,16 +147,49 @@ export function firmwareText({ live, offer, link }) {
   if (!running) return "The board hasn't reported a version. It needs this firmware once over Wi-Fi or USB before it can update over the internet.";
   const waiting = typeof offer?.md5 === "string" && !offer.md5.startsWith(running) ? offer.md5.slice(0, 7) : null;
   if (!waiting) return `Version ${running}. Up to date.`;
+  if (live.update === "Installing") return `Installing version ${waiting}. This takes a few minutes.`;
+  if (live.update === "Update stopped, the board kept restarting") return `Version ${running}. The board lost power while downloading ${waiting}, so it stopped trying. Fix its power supply, then upload again.`;
   if (live.update === "Update failed, kept the old firmware") return `Version ${waiting} didn't get online, so the board went back to ${running}. Upload a fixed version.`;
   const when = link === "asleep" ? `at its next wake-up, at about ${clock(wakeAt(live))}` : link === "live" ? "within a minute" : "when it's back online";
   const retry = live.update === "Update download failed, will retry" ? " The last download didn't finish." : "";
   return `Version ${running}. Version ${waiting} is waiting and installs ${when}.${retry}`;
 }
 
+// Starts the board didn't plan: power losses, low voltage, faults, or someone pressing EN
+// Counts only what the board saved: firmware before 26 Dec 2026 didn't record restarts
+export const restarts = (history, now) => history.filter((p) => p.ts > now - DAY_MS && ["power", "voltage", "fault"].includes(p.boot)).length;
+export const MANY_RESTARTS = 3;
+
+// The likely cause of each problem, for whoever is standing next to the board
+export function checks({ live, restarts = 0 }) {
+  const out = [], noSoil = typeof live?.wet !== "boolean", noTds = !isNum(live?.tdsPpm);
+  if (!live) return out;
+  if (live.sensorPower !== false) {
+    if (noSoil && noTds) out.push("Soil and dissolved solids: check the 5 V and ground wires they share, and the switch on pin 27.");
+    else if (noTds) out.push(`Dissolved solids: the signal is too weak to trust${isNum(live.tdsMv) ? ` (${live.tdsMv} mV)` : ""}. Check the signal wire on pin 32 and the probe's plug.`);
+    else if (noSoil) out.push("Soil moisture: check its signal wire on pin 35.");
+  }
+  if (!isNum(live.tempC) || !isNum(live.hum)) out.push("Air temperature and humidity: check the data wire on pin 33 and the 3.3 V wire.");
+  if (!isNum(live.mA)) out.push("Current: check pins 26 and 25 and the 3.3 V wire.");
+  if (restarts >= MANY_RESTARTS) out.push(`Power: the board restarted ${restarts} times in 24 hours. If nobody unplugged it, try a stronger 5 V supply or another cable.`);
+  if (isNum(live.rssi) && live.rssi < -80) out.push("Wi-Fi: the signal is weak. Move the board and its router closer together.");
+  return out;
+}
+
+// Where the pump run and this moment fall between two checks, from 0 to 1. Null if the board gave no plan.
+export function cycleParts(live, now) {
+  if (!isNum(live?.ts) || !isNum(live.nextInS)) return null;
+  const { pumpMin, cycleMin } = planOf(live), len = cycleMin * 60000, next = live.ts + live.nextInS * 1000, from = next - len;
+  const place = (t) => Math.min(1, Math.max(0, (t - from) / len));
+  const end = num(live.pumpUntilS) > 0 ? pumpEnd(live) : from + (pumpMin + 1) * 60000;   // over already: it ran right after the check
+  return { from, next, at: place(now), pumpFrom: place(end - pumpMin * 60000), pumpTo: place(end) };
+}
+
 // The one-line answer to "is all well?". No reading is judged good or bad:
 // no target ranges have been set. "Well" means every sensor and the schedule are working.
-export function verdict({ live, link, now }) {
+export function verdict({ live, link, now, restarts = 0 }) {
   if (link === "waiting") return { title: "Connecting", detail: "Waiting for the first reading." };
+  if (link === "updating") return { title: "Updating the board", detail: "New firmware is being installed. Readings come back in a few minutes." };
   if (link === "offline") {
     const heard = isNum(live?.ts), wake = heard ? wakeAt(live) : null;
     return { title: "No new readings", detail: wake && now > wake ? `The board missed its check at about ${clock(wake)}. Check its power and internet.`
@@ -150,6 +215,7 @@ export function verdict({ live, link, now }) {
   if (asleep && now < pumpEnd(live)) return say("Air pump running", `The air pump should be running until about ${clock(pumpEnd(live))}.`, missing);
   if (live.sensorPower === false) return say("Water sensors are off", "Sensor power is switched off on the ESP32.", missing);
   if (missing) return say(silent.length === 1 ? "One sensor is silent" : "Some sensors are silent", missing, next);
+  if (restarts >= MANY_RESTARTS) return say("The board keeps restarting", `Every sensor is working, but it restarted ${restarts} times in the last 24 hours.`, next);
   return say("All is well", asleep ? `Every sensor reported at ${clock(live.ts)}.` : "Every sensor is reporting.", next);
 }
 

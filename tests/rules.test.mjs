@@ -43,6 +43,11 @@ test("anyone sees the developer switch, only an operator sets it", async () => {
   for (const [db, uid] of [[anon, "x"], [stranger, "who"], [device, "dev"]]) await assertFails(set(ref(db, `${P}/settings`), s(uid)));
   for (const extra of [{ developer: "yes" }, { ts: 1 }, { uid: "someone" }, { more: 1 }]) await assertFails(set(ref(operator, `${P}/settings`), s("op", extra)));
 });
+test("pump time and check interval only take allowed values", async () => {
+  const s = (extra) => set(ref(operator, `${P}/settings`), { developer: false, ts: serverTimestamp(), uid: "op", ...extra });
+  for (const ok of [{ pumpMin: 5 }, { pumpMin: 15, cycleMin: 30 }, { cycleMin: 60 }, { pumpMin: 12, cycleMin: 120 }]) await assertSucceeds(s(ok));
+  for (const bad of [{ pumpMin: 4 }, { pumpMin: 16 }, { pumpMin: 7.5 }, { pumpMin: "12" }, { cycleMin: 45 }, { cycleMin: 0 }, { cycleMin: "60" }]) await assertFails(s(bad));
+});
 test("nobody can give themselves a role", async () => {
   for (const [db, uid] of [[stranger, "who"], [operator, "op"]]) await assertFails(set(ref(db, `roles/${uid}`), "device"));
 });

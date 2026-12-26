@@ -1,14 +1,13 @@
-import { METRICS, GAP_MS, readMetric, linkState, controlBlock, accountBlock, developerText, firmwareText, verdict, pumpLeft, duration, clock, ago } from "./model.js";
-import { createChart, valueText } from "./chart.js";
-import { drawTile, drawHour, drawWeek } from "./tiles.js";
+import { METRICS, readMetric, linkState, controlBlock, accountBlock, developerText, firmwareText, settingText, verdict, checks, restarts, planOf, gapMs, everyText, cycleParts, pumpLeft, pumpEnd, duration, clock, ago } from "./model.js";
+import { createChart, drawSpark, valueText } from "./chart.js";
 import { isConfigured } from "./config.js";
 
 const $ = (id) => document.getElementById(id);
 const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
 const demo = !isConfigured || new URLSearchParams(location.search).has("demo");
-const ORDER = ["wet", "tdsPpm", "tempC", "hum", "mA"], WEEK_MS = 7 * 24 * 3600000;
+const ORDER = ["tempC", "hum", "tdsPpm", "wet", "mA"], HOUR = 3600000, WEEK = 168 * HOUR;
 const st = { live: undefined, history: [], historyState: "loading", online: true, everOnline: false, user: null, role: undefined,
-             metric: "tdsPpm", hours: 24, settings: null, firmware: null, rangeSet: false, pending: null, problem: "" };
+             metric: "tempC", hours: 24, settings: null, firmware: null, rangeSet: false, pending: null, problem: "" };
 const tiles = {}, chart = createChart($("chart"));
 let source;
 
@@ -19,49 +18,90 @@ if (demo) {
 }
 
 for (const key of ORDER) {
-  const b = document.createElement("button"), name = document.createElement("span"), value = document.createElement("span");
-  b.type = "button";
-  b.className = `metric m-${key}`;
-  name.className = "name";
-  name.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${key}"/></svg>`;
-  name.append(METRICS[key].name);
-  value.className = "value";
-  const viz = document.createElement("span");
-  viz.className = "viz";
-  b.append(name, value, viz);
+  const make = (className) => Object.assign(document.createElement("span"), { className });
+  const b = Object.assign(document.createElement("button"), { type: "button", className: "reading" });
+  const value = make("value"), name = make("name"), viz = make("viz");
+  name.textContent = METRICS[key].name;
+  b.append(value, name, viz);
   b.addEventListener("click", () => {
     st.metric = key;
     renderReadings();
     renderHistory();
-    // On a phone the chart can be above the screen: bring it back so the change is seen
-    if ($("historyTitle").getBoundingClientRect().top < 0)
-      $("historyTitle").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    // The chart is often below the screen: bring it into view so the change is seen
+    const box = $("chart").getBoundingClientRect();
+    if (box.bottom > innerHeight || box.top < 0) $("history").scrollIntoView({ block: innerHeight > 620 ? "center" : "start" });
   });
   $("readings").append(b);
   tiles[key] = { b, value, viz };
 }
+for (let m = 5; m <= 15; m++) $("pumpMin").append(new Option(`${m} minutes`, m));
+
+const link = () => st.problem ? { state: "offline", text: st.problem } : linkState({ live: st.live, now: source.now(), browserOnline: st.online });
 
 function renderReadings() {
   for (const key of ORDER) {
-    const { b, value, viz } = tiles[key], r = readMetric(key, st.live);
+    const { b, value } = tiles[key], r = readMetric(key, st.live);
     const switchedOff = !r.ok && st.live?.sensorPower === false && (key === "wet" || key === "tdsPpm");
     value.textContent = st.live === undefined ? "Waiting" : switchedOff ? "Sensor off" : r.text;
     value.classList.toggle("none", !r.ok);
-    if (r.unit) {
-      const u = document.createElement("small");
-      u.textContent = r.unit;
-      value.append(u);
-    }
+    if (r.unit) value.append(Object.assign(document.createElement("small"), { textContent: r.unit }));
     b.setAttribute("aria-pressed", String(st.metric === key));
-    if (source) drawTile(key, viz, st.live, st.history, source.now());
   }
+}
+
+function renderSparks() {
+  for (const key of ORDER) drawSpark(tiles[key].viz, st.history, key, source.now() - 24 * HOUR, source.now(), gapMs(st.live));
+}
+
+function renderPump(l, now) {
+  const live = st.live, isLive = l.state === "live", running = isLive && live.relay2 === true, plan = planOf(live);
+  const block = controlBlock({ user: st.user, role: st.role, link: l.state });
+  setText("pumpState", running ? `On, ${duration(pumpLeft(live, now))} left`
+    : l.state === "asleep" && now < pumpEnd(live) ? `Should be running until about ${clock(pumpEnd(live))}`
+    : l.state === "live" || l.state === "asleep" ? `Off. Runs for ${plan.pumpMin} minutes ${everyText(plan.cycleMin)}.` : l.state === "updating" ? "Off while the firmware installs." : "Not known while the board is offline");
+  // Signed out, the button leads to sign-in instead of being a dead end
+  $("pump").disabled = st.user ? !!block || !!st.pending : !isLive;
+  setText("pump", running ? "Stop air pump" : "Run air pump");
+  $("pump").classList.toggle("plain", running);
+  $("pump").dataset.action = running ? "pump_off" : "pump_on";
+  setText("block", l.state === "waiting" || l.state === "offline" ? "" : l.state !== "live" ? controlBlock({ user: {}, role: "operator", link: l.state }) : st.user ? block || "" : "You'll be asked to sign in");
+
+  const c = l.state === "live" || l.state === "asleep" ? cycleParts(live, now) : null;
+  $("cycle").hidden = !c;
+  if (!c) return;
+  for (const [name, v] of [["--from", c.pumpFrom], ["--to", c.pumpTo], ["--at", c.at]]) $("cycle").style.setProperty(name, `${(v * 100).toFixed(2)}%`);
+  setText("cycleFrom", `Checked at ${clock(c.from)}, air pump shown in blue`);
+  setText("cycleNext", `Next check ${clock(c.next)}`);
+}
+
+function renderSettings(l) {
+  const live = st.live, plan = planOf(live), block = accountBlock({ user: st.user, role: st.role });
+  const want = { developer: st.settings?.developer === true, ...planOf(st.settings) };
+  setText("settingsNote", block ? block.replace("use the controls", "change these") : "");
+  setText("pumpHelp", settingText({ wanted: want.pumpMin, used: plan.pumpMin, live, link: l.state, help: "How long it runs after each check" }));
+  setText("cycleHelp", settingText({ wanted: want.cycleMin, used: plan.cycleMin, live, link: l.state, help: "The board sleeps in between" }));
+  setText("devHelp", developerText({ wanted: want.developer, live, link: l.state }));
+  for (const id of ["pumpMin", "cycleMin"]) if ($(id).value !== String(want[id])) $(id).value = want[id];
+  $("developer").checked = want.developer;
+  for (const id of ["pumpMin", "cycleMin", "developer"]) $(id).disabled = !!block || !st.online;
+}
+
+function renderBoard(l, count) {
+  const live = st.live, rssi = live?.rssi;
+  const list = l.state === "live" || l.state === "asleep" ? checks({ live, restarts: count }) : [];
+  $("checks").hidden = $("toChecks").hidden = !list.length;
+  if ($("checkList").dataset.shown !== list.join()) {
+    $("checkList").dataset.shown = list.join();
+    $("checkList").replaceChildren(...list.map((text) => Object.assign(document.createElement("li"), { textContent: text })));
+  }
+  setText("restartText", st.historyState !== "ready" ? "Loading" : count ? `${count} in the last 24 hours` : "None recorded in the last 24 hours");
+  setText("wifiText", typeof rssi !== "number" ? "Not known" : `${rssi > -67 ? "Good" : rssi > -80 ? "Fair" : "Weak"} (${rssi} dBm)`);
+  setText("fwText", firmwareText({ live, offer: st.firmware, link: l.state }));
 }
 
 function renderStatus() {
   if (!source) return;   // Firebase can report its connection before createSource() returns
-  const now = source.now(), live = st.live;
-  const l = st.problem ? { state: "offline", text: st.problem } : linkState({ live, now, browserOnline: st.online });
-  const isLive = l.state === "live", running = isLive && live.relay2 === true;
+  const now = source.now(), live = st.live, l = link(), count = restarts(st.history, now);
   $("link").dataset.state = l.state;
   setText("linkText", l.text);
   // Only a change of state is read aloud, not the age counting up
@@ -70,72 +110,46 @@ function renderStatus() {
     st.said = l.state;
   }
   document.body.classList.toggle("stale", l.state === "offline");
-  $("age").hidden = isLive || !live?.ts;
-  if (live?.ts) setText("age", l.state === "asleep" ? `Measured at ${clock(live.ts)}` : `Last known values, from ${ago(now - live.ts)}`);
+  $("age").hidden = l.state === "live" || !live?.ts;
+  if (live?.ts) setText("age", l.state === "offline" ? `Last known values, from ${ago(now - live.ts)}` : `Measured at ${clock(live.ts)}`);
 
-  drawHour({ dial: $("dial"), value: $("dialValue"), label: $("dialLabel"), rest: $("restLabel") }, live, l.state, now);
-
-  const v = verdict({ live, link: l.state, now });
+  const v = verdict({ live, link: l.state, now, restarts: count });
   setText("verdictTitle", v.title);
   setText("verdictDetail", v.detail);
-
-  const block = controlBlock({ user: st.user, role: st.role, link: l.state });
-  // Signed out, the pump button leads to sign-in instead of being a dead end
-  $("pump").disabled = st.user ? !!block || !!st.pending : !isLive;
-  $("pump").textContent = running ? "Stop air pump" : "Run air pump";
-  $("pump").classList.toggle("on", running);
-  $("pump").dataset.action = running ? "pump_off" : "pump_on";
-  $("pumpLeft").hidden = !running;
-  $("pumpLeft").value = pumpLeft(live, now);
-  setText("block", l.state === "waiting" ? "" : l.state === "asleep" ? "Runs by itself for 12 minutes every hour"
-    : !isLive ? "The ESP32 is offline" : !st.user ? "You'll be asked to sign in"
-    : block || (running ? `${duration(pumpLeft(live, now))} left` : "Runs for 12 minutes"));
-
-  setText("controlsNote", accountBlock({ user: st.user, role: st.role }) || "");
-  const wanted = st.settings?.developer === true;
-  setText("devHelp", developerText({ wanted, live, link: l.state }));
-  setText("fwText", firmwareText({ live, offer: st.firmware, link: l.state }));
-  for (const [id, pressed] of [["devOff", !wanted], ["devOn", wanted]]) {
-    $(id).disabled = !!accountBlock({ user: st.user, role: st.role }) || !st.online;
-    $(id).setAttribute("aria-pressed", String(pressed));
-  }
-  $("account").textContent = st.user ? "Sign out" : "Sign in";
+  if (document.title !== `${v.title} | Aqua Regen`) document.title = `${v.title} | Aqua Regen`;
+  setText("account", st.user ? "Sign out" : "Sign in");
+  renderPump(l, now);
+  renderSettings(l);
+  renderBoard(l, count);
 }
 
 function renderHistory() {
-  const m = METRICS[st.metric], to = source.now();
-  setText("historyTitle", `${m.name}, last ${st.hours > 24 ? "7 days" : `${st.hours} hours`}`);
-  $("history").className = `panel history m-${st.metric}`;
-  drawWeek($("week"), st.history, to);
-  setText("logTitle", `${m.name} log`);
+  const m = METRICS[st.metric], to = source.now(), live = st.live;
+  setText("historyTitle", m.name);
   for (const b of document.querySelectorAll("[data-hours]")) b.setAttribute("aria-pressed", String(Number(b.dataset.hours) === st.hours));
   const empty = st.historyState === "failed" ? "History can't be loaded. Reload the page to try again."
     : st.historyState === "loading" ? (st.online ? "Loading history" : "History will load when this page is back online.")
-    : "No history for this period yet. Readings are saved at every hourly check.";
-  // While awake, the newest saved point can be a minute old, so the live reading completes the curve
-  const fresh = st.live?.ts && linkState({ live: st.live, now: to, browserOnline: st.online }).state === "live" ? [st.live] : [];
-  const saved = new Set(st.history.map((p) => p.ts));
-  const points = chart.draw([...st.history, ...fresh], st.metric, to - st.hours * 3600000, to, empty).filter((p) => saved.has(p.ts));
-  setText("logEmpty", empty);
-  if (st.historyState === "failed" && points.length) {
-    const note = document.createElement("small");
-    note.textContent = "Some history can't be loaded. Reload the page to try again.";
-    $("historyTitle").append(note);
-  }
-  setText("valueHead", m.name);
-  $("logEmpty").hidden = points.length > 0;
-  document.querySelector(".tableWrap").hidden = points.length === 0;
-  $("rows").replaceChildren(...points.slice().reverse().map((p) => {
+    : `No ${m.name.toLowerCase()} readings in this period.`;
+  // While awake, the newest saved point can be a minute old, so the live reading completes the line
+  const fresh = live?.ts && link().state === "live" ? [live] : [];
+  st.points = chart.draw([...st.history, ...fresh], st.metric, to - st.hours * HOUR, to, gapMs(live), empty);
+  $("historyNote").hidden = st.historyState !== "failed" || !st.points.length;
+  setText("historyNote", "Some history can't be loaded. Reload the page to try again.");
+  $("log").hidden = !st.points.length;
+  renderTable();
+}
+
+function renderTable() {
+  if (!$("log").open) return;   // built only when someone looks at it
+  setText("valueHead", METRICS[st.metric].name);
+  $("rows").replaceChildren(...st.points.slice().reverse().map((p) => {
     const tr = document.createElement("tr");
-    const when = new Date(p.ts).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-    for (const text of [when, valueText(st.metric, p.v)]) {
-      const td = document.createElement("td");
-      td.textContent = text;
-      tr.append(td);
-    }
+    const when = new Date(p.ts).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+    for (const text of [when, valueText(st.metric, p.v)]) tr.append(Object.assign(document.createElement("td"), { textContent: text }));
     return tr;
   }));
 }
+$("log").addEventListener("toggle", renderTable);
 
 let clearing;
 function feedback(text, bad = false) {
@@ -156,19 +170,19 @@ async function send(action) {
     renderStatus();
   };
   st.pending = { id, action };
-  feedback("Sending to the ESP32");
+  feedback("Sending to the board");
   renderStatus();
-  setTimeout(() => fail("The ESP32 didn't confirm. Check whether the pump changed before trying again."), 10000);
+  setTimeout(() => fail("The board didn't confirm. Check whether the pump changed before trying again."), 10000);
   try { await source.send(id, action); } catch (e) { fail(`Not sent: ${e.message}`); }
 }
 
-async function setDeveloper(want) {
-  if (want === (st.settings?.developer === true)) return;
+async function save(change) {
+  const now = { developer: st.settings?.developer === true, ...planOf(st.settings) };
   try {
-    await source.setDeveloper(want);
-    const asleep = linkState({ live: st.live, now: source.now(), browserOnline: st.online }).state !== "live";
-    feedback(want ? (asleep ? "Saved. Developer mode starts at the next wake-up." : "Saved. Developer mode is switching on.") : "Saved. The board will go back to sleeping.");
+    await source.saveSettings({ ...now, ...change });
+    feedback("Saved.");
   } catch (e) { feedback(`Not saved: ${e.message}`, true); }
+  renderStatus();   // shows the saved value again if it was refused
 }
 
 const on = {
@@ -184,14 +198,15 @@ const on = {
     if (st.pending && v?.ackId === st.pending.id) { const { action } = st.pending; st.pending = null; feedback(DONE[action]); }
     renderReadings();
     renderStatus();
-    if (first && source) renderHistory();   // let the curve reach the newest reading
+    if (first && source) renderHistory();   // let the line reach the newest reading
   },
   history(list) {
     // A new setup has little history: open on a shorter range so the chart isn't mostly empty
-    if (!st.rangeSet && list.length) { st.rangeSet = true; if (source.now() - list[0].ts < 6 * 3600000) st.hours = 6; }
+    if (!st.rangeSet && list.length) { st.rangeSet = true; if (source.now() - list[0].ts < 6 * HOUR) st.hours = 6; }
     st.history = list;
     st.historyState = "ready";
-    renderReadings();
+    renderSparks();
+    renderStatus();
     if (!chart.isReading()) renderHistory();
   },
   settings(v) { st.settings = v; renderStatus(); },
@@ -201,8 +216,6 @@ const on = {
   problem(text) { st.problem = text; renderStatus(); },
 };
 
-const watch = () => { st.historyState = "loading"; source.watchHistory(source.now() - WEEK_MS - GAP_MS); };   // the weekly chart always needs 7 days
-
 const { createSource } = await import(demo ? "./source-demo.js" : "./source-firebase.js").catch((e) => {
   $("linkText").textContent = "Firebase couldn't be loaded. Check your internet connection and reload.";
   $("link").dataset.state = "offline";
@@ -211,11 +224,11 @@ const { createSource } = await import(demo ? "./source-demo.js" : "./source-fire
 source = createSource(on);
 renderReadings();
 renderStatus();
-watch();
+source.watchHistory(source.now() - WEEK - 3 * HOUR);
 renderHistory();
 
 setInterval(renderStatus, 1000);   // notices silence, not only new data
-setInterval(() => { if (!chart.isReading()) renderHistory(); }, 60000);
+setInterval(() => { renderSparks(); if (!chart.isReading()) renderHistory(); }, 60000);
 setTimeout(() => { if (!st.everOnline) { st.online = false; renderStatus(); } }, 10000);
 let resizing;
 addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(renderHistory, 150); });
@@ -224,12 +237,10 @@ function openSignIn() {
   $("signinError").textContent = "";
   $("signin").showModal();
 }
-document.querySelector("main").addEventListener("click", (e) => {
-  const action = e.target.closest("[data-action]"), dev = e.target.closest("[data-developer]"), range = e.target.closest("[data-hours]");
-  if (action) { if (st.user) send(action.dataset.action); else openSignIn(); }
-  if (dev) setDeveloper(dev.dataset.developer === "on");
-  if (range) { st.rangeSet = true; st.hours = Number(range.dataset.hours); renderHistory(); }
-});
+$("pump").addEventListener("click", (e) => { if (st.user) send(e.target.dataset.action); else openSignIn(); });
+for (const id of ["pumpMin", "cycleMin"]) $(id).addEventListener("change", (e) => save({ [id]: Number(e.target.value) }));
+$("developer").addEventListener("change", (e) => save({ developer: e.target.checked }));
+for (const b of document.querySelectorAll("[data-hours]")) b.addEventListener("click", () => { st.rangeSet = true; st.hours = Number(b.dataset.hours); renderHistory(); });
 
 $("account").addEventListener("click", () => { if (st.user) source.signOut(); else openSignIn(); });
 $("cancel").addEventListener("click", () => $("signin").close());
@@ -247,12 +258,3 @@ $("signinForm").addEventListener("submit", async (e) => {
       : "Couldn't sign in. Check your connection and try again.";
   }
 });
-
-// Marks the section on screen in the side menu
-const links = [...document.querySelectorAll("nav a")];
-const onScreen = new IntersectionObserver((entries) => {
-  for (const e of entries) if (e.isIntersecting) for (const link of links) {
-    if (link.hash === `#${e.target.id}`) link.setAttribute("aria-current", "true"); else link.removeAttribute("aria-current");
-  }
-}, { rootMargin: "-20% 0px -60% 0px" });
-for (const link of links) onScreen.observe(document.querySelector(link.hash));
