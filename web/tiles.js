@@ -9,17 +9,21 @@ const clamp = (v) => Math.min(1, Math.max(0, v));
 const arc = (d, v, max, extra = "") => `<svg viewBox="0 0 160 88" aria-hidden="true"><path class="track" d="${d}"/>`
   + (isNum(v) && v > 0 ? `<path class="fill" pathLength="100" stroke-dasharray="${clamp(v / max) * 100} 200" d="${d}"/>` : "") + extra + "</svg>";
 
+// The last 24 hours as a small line. span: the smallest range shown, so noise stays small
+function line(key, history, now, span) {
+  const p = history.filter((q) => q.ts > now - 24 * HOUR && isNum(q[key]));
+  if (p.length < 3) return "";
+  const vs = p.map((q) => q[key]), low = Math.min(...vs), range = Math.max(span, Math.max(...vs) - low);
+  const t0 = p[0].ts, t1 = p[p.length - 1].ts;
+  const d = curve(p.map((q) => ({ x: (q.ts - t0) / (t1 - t0) * 160, y: 70 - (q[key] - low) / range * 60 })));
+  return `<svg viewBox="0 0 160 88" preserveAspectRatio="none" aria-hidden="true"><path class="sparkArea" d="${d}V88H0Z"/><path class="spark" d="${d}"/></svg>`;
+}
+
 const draw = {
   tempC: (v) => arc("M30 68A50 50 0 0 1 130 68", v, 50, '<text x="30" y="87" text-anchor="middle">0</text><text x="130" y="87" text-anchor="middle">50</text>'),
   hum: (v) => arc("M80 8A36 36 0 1 1 79.9 8", v, 100),
-  tdsPpm(_, history, now) {
-    const p = history.filter((q) => q.ts > now - 24 * HOUR && isNum(q.tdsPpm));
-    if (p.length < 3) return "";
-    const vs = p.map((q) => q.tdsPpm), low = Math.min(...vs), span = Math.max(40, Math.max(...vs) - low);   // noise stays small
-    const t0 = p[0].ts, t1 = p[p.length - 1].ts;
-    const d = curve(p.map((q) => ({ x: (q.ts - t0) / (t1 - t0) * 160, y: 70 - (q.tdsPpm - low) / span * 60 })));
-    return `<svg viewBox="0 0 160 88" preserveAspectRatio="none" aria-hidden="true"><path class="sparkArea" d="${d}V88H0Z"/><path class="spark" d="${d}"/></svg>`;
-  },
+  tdsPpm: (_, history, now) => line("tdsPpm", history, now, 40),
+  mA: (_, history, now) => line("mA", history, now, 60),
   wet(_, history, now) {
     let marks = "";
     for (let i = 11; i >= 0; i--) {

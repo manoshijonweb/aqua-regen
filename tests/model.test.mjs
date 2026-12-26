@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readMetric, linkState, segments, niceScale, controlBlock, accountBlock, developerText, firmwareText, ago, duration, verdict } from "../web/model.js";
+import { METRICS, readMetric, linkState, segments, niceScale, controlBlock, accountBlock, developerText, firmwareText, ago, duration, verdict } from "../web/model.js";
 
 test("missing or bad values are never shown as a number", () => {
   for (const live of [undefined, null, {}, { tempC: null }, { tempC: NaN }]) assert.equal(readMetric("tempC", live).text, "No reading");
   assert.equal(readMetric("wet", {}).text, "No reading");
   assert.equal(readMetric("mA", { mA: 0 }).text, "0");
 });
+test("power and voltage are not on the page, current is", () => { assert.deepEqual(Object.keys(METRICS), ["tempC", "hum", "wet", "tdsPpm", "mA"]); });
 test("values format with their units", () => {
   assert.deepEqual(readMetric("tempC", { tempC: 23.6 }), { ok: true, text: "23.6", unit: "°C" });
   assert.equal(readMetric("wet", { wet: false }).text, "Dry");
@@ -18,8 +19,8 @@ test("offline after 10 seconds", () => {
   assert.equal(linkState({ live: null, now: 0, browserOnline: true }).state, "offline");
 });
 test("history breaks at gaps and missing values", () => {
-  const H = 3600000, p = [{ ts: 0, W: 1 }, { ts: H, W: 2 }, { ts: 2 * H }, { ts: 3 * H, W: 3 }, { ts: 5 * H, W: 4 }];   // the 4th check was missed
-  assert.deepEqual(segments(p, "W").map((r) => r.length), [2, 1, 1]);
+  const H = 3600000, p = [{ ts: 0, mA: 1 }, { ts: H, mA: 2 }, { ts: 2 * H }, { ts: 3 * H, mA: 3 }, { ts: 5 * H, mA: 4 }];   // the 4th check was missed
+  assert.deepEqual(segments(p, "mA").map((r) => r.length), [2, 1, 1]);
   assert.deepEqual(segments([{ ts: 0, wet: true }], "wet"), [[{ ts: 0, v: 1 }]]);
 });
 test("scale covers the data, including a flat line", () => {
@@ -41,7 +42,7 @@ test("controls need sign-in, the right role and a live board", () => {
   assert.equal(controlBlock({ user: {}, role: "operator", link: "live" }), null);
 });
 test("ages read naturally", () => { assert.equal(ago(2000), "2 s ago"); assert.equal(ago(120000), "2 min ago"); });
-const H = 3600000, full = { ts: 0, tempC: 20, hum: 50, tdsPpm: 90, wet: true, W: 1, relay2: false, sensorPower: true, developer: false, nextInS: 3000, pumpUntilS: 720 };
+const H = 3600000, full = { ts: 0, tempC: 20, hum: 50, tdsPpm: 90, wet: true, mA: 1, relay2: false, sensorPower: true, developer: false, nextInS: 3000, pumpUntilS: 720 };
 test("a sleeping board is not called offline until it misses a wake-up", () => {
   const s = (now, x = {}) => linkState({ live: { ...full, ...x }, now, browserOnline: true }).state;
   assert.equal(s(5000), "live"); assert.equal(s(60000), "asleep"); assert.equal(s(3000000 + 599000), "asleep"); assert.equal(s(3000000 + 601000), "offline");
@@ -50,8 +51,8 @@ test("a sleeping board is not called offline until it misses a wake-up", () => {
 test("the verdict never overclaims", () => {
   const v = (x, link = "live", now = 0) => verdict({ live: x && { ...full, ...x }, link, now });
   assert.equal(v({}).title, "All is well"); assert.equal(v({ wet: false }).title, "All is well");   // dry soil is not a fault
-  assert.equal(v({ W: undefined }).title, "One sensor is silent"); assert.match(v({ W: undefined }).detail, /power monitor isn't/);
-  assert.equal(v({ W: undefined, tempC: undefined }).title, "Some sensors are silent"); assert.match(v({ W: undefined, tempC: undefined }).detail, /air sensor and power monitor aren't/);
+  assert.equal(v({ mA: undefined }).title, "One sensor is silent"); assert.match(v({ mA: undefined }).detail, /current sensor isn't/);
+  assert.equal(v({ mA: undefined, tempC: undefined }).title, "Some sensors are silent"); assert.match(v({ mA: undefined, tempC: undefined }).detail, /air sensor and current sensor aren't/);
   assert.equal(v({ sensorPower: false, wet: undefined, tdsPpm: undefined }).title, "Water sensors are off");
   assert.match(v({ relay2: true, pumpLeftS: 602 }, "live", 2000).detail, /stops in 10 min/);
   assert.equal(v({}, "asleep", 60000).title, "Air pump running"); assert.match(v({}, "asleep", 60000).detail, /should be running/);   // planned, not confirmed

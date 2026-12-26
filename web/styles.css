@@ -89,18 +89,15 @@ progress::-moz-progress-bar { background: var(--pink); }
 .readingsHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1rem; padding: .2rem .3rem .8rem; }
 .readingsHead p { color: var(--soft); font-size: .95rem; }
 .readingsHead .age { margin-left: auto; color: #fff; font-weight: 500; }
-.readings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, .95fr); grid-template-rows: repeat(3, minmax(60px, auto)); grid-auto-flow: column; gap: 10px 20px; }
+.readings { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 20px; }
 .m-wet { --c: var(--green); }
 .m-tdsPpm { --c: var(--cyan); }
 .m-tempC { --c: var(--orange); }
 .m-hum { --c: var(--blue); }
-.m-W { --c: var(--violet); }
-.m-busV { --c: var(--pink); }
 .m-mA { --c: var(--amber); }
-.metric { display: flex; flex-direction: column; padding: 1.1rem 1.2rem; border: 2px solid transparent; border-radius: 22px; background: var(--panel); text-align: left; cursor: pointer; transition: background-color .15s, border-color .15s; }
+.metric { display: flex; flex-direction: column; min-height: 208px; padding: 1.1rem 1.2rem; border: 2px solid transparent; border-radius: 22px; background: var(--panel); text-align: left; cursor: pointer; transition: background-color .15s, border-color .15s; }
 .metric:hover { background: var(--raised); }
 .metric[aria-pressed=true] { border-color: var(--c); }
-.metric.big { grid-row: span 3; min-height: 208px; }
 .metric .name { display: flex; align-items: center; gap: .55rem; font-weight: 500; font-size: .95rem; }
 .metric .i { color: var(--c); }
 .metric .value { margin-top: .3rem; font-size: 2rem; line-height: 1.25; font-weight: 600; letter-spacing: -.02em; white-space: nowrap; }
@@ -112,16 +109,13 @@ progress::-moz-progress-bar { background: var(--pink); }
 .metric.m-tdsPpm:hover { background: linear-gradient(125deg, #5bf0e5, #7ab3ff); }
 .metric.m-tdsPpm[aria-pressed=true] { border-color: #fff; }
 .metric.m-tdsPpm .i, .metric.m-tdsPpm .value.none { color: var(--night); }
-.metric:not(.big) { flex-direction: row; justify-content: space-between; align-items: center; gap: .5rem; padding: .5rem 1.1rem; border-radius: 16px; }
-.metric:not(.big) .name::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
-.metric:not(.big) .value { margin: 0; font-size: 1.15rem; line-height: 1.3; }
-.metric:not(.big) .value small { font-size: .9rem; }
-.metric:not(.big) .value.none { font-size: .9rem; }
 .track, .fill { fill: none; stroke: var(--line); stroke-width: 10; stroke-linecap: round; }
 .fill { stroke: var(--c); }
 .viz text { fill: var(--soft); font-size: 13px; }
-.spark { fill: none; stroke: var(--night); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-.sparkArea { fill: #ffffff4d; }
+.spark { fill: none; stroke: var(--c); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.sparkArea { fill: var(--c); opacity: .16; }
+.m-tdsPpm .spark { stroke: var(--night); }
+.m-tdsPpm .sparkArea { fill: #fff; opacity: .3; }
 .hours { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; height: 46px; }
 .hours i { border: 2px solid var(--c); border-radius: 5px; }
 .hours .wet { background: var(--c); }
@@ -192,9 +186,9 @@ input { display: block; width: 100%; min-height: 48px; margin-top: .35rem; paddi
   nav { display: flex; margin-left: auto; }
   .hero { grid-column: span 7; }
   .hour { grid-column: span 5; }
-  .readings { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: none; grid-auto-flow: row; gap: 14px; }
-  .metric.big { grid-row: auto; grid-column: span 3; }
-  .metric:not(.big) { grid-column: span 2; min-height: 64px; }
+  .readings { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; }
+  .metric { grid-column: span 2; }
+  .metric.m-hum, .metric.m-mA { grid-column: span 3; }
   .history, .week { grid-column: 1 / -1; }
   .controls, .log { grid-column: span 6; }
 }
@@ -209,12 +203,12 @@ input { display: block; width: 100%; min-height: 48px; margin-top: .35rem; paddi
   .action, .action .button, progress { width: 100%; }
   .action > div { width: 100%; text-align: center; }
   .readings { gap: 12px; }
-  .metric.big { min-height: 190px; padding: 1rem; }
+  .metric, .metric.m-hum { grid-column: span 3; min-height: 190px; padding: 1rem; }
+  .metric.m-mA { grid-column: 1 / -1; }
   .metric .value { font-size: 1.7rem; }
-  .metric.big .name { gap: .4rem; font-size: .9rem; }
-  .metric.big .i { width: 18px; height: 18px; }
+  .metric .name { gap: .4rem; font-size: .9rem; }
+  .metric .i { width: 18px; height: 18px; }
   th, td { padding: .45rem .7rem; }
-  .metric:not(.big) { grid-column: 1 / -1; min-height: 52px; }
   .readingsHead .age { flex-basis: 100%; margin-left: 0; }
   .chart { height: 250px; }
   .weekBars { gap: 6px; }

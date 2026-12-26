@@ -9,9 +9,7 @@ export const METRICS = {
   hum:    { name: "Humidity",        unit: "%",   digits: 0, min: 0, span: 20 },
   wet:    { name: "Soil moisture",   unit: "",    digits: 0, min: 0, span: 1 },
   tdsPpm: { name: "Dissolved solids", unit: "ppm", digits: 0, min: 0, span: 40 },
-  W:      { name: "Power",           unit: "W",   digits: 2, min: 0, span: 2 },
-  busV:   { name: "Voltage",         unit: "V",   digits: 2, min: 0, span: 2 },
-  mA:     { name: "Current",         unit: "mA",  digits: 0, min: 0, span: 200 },
+  mA:     { name: "Current",         unit: "mA",  digits: 0, min: 0, span: 60 },
 };
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
@@ -138,7 +136,7 @@ export function verdict({ live, link, now }) {
     if (!isNum(live.tdsPpm)) silent.push("water sensor");
   }
   if (!isNum(live.tempC) || !isNum(live.hum)) silent.push("air sensor");
-  if (!isNum(live.W)) silent.push("power monitor");
+  if (!isNum(live.mA)) silent.push("current sensor");
   const missing = silent.length === 0 ? "" : silent.length === 1
     ? `The ${silent[0]} isn't sending readings.`
     : `The ${silent.slice(0, -1).join(", ")} and ${silent.at(-1)} aren't sending readings.`;

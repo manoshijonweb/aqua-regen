@@ -99,8 +99,8 @@ A dark dashboard based on samples the user supplied: a sidebar, rounded navy til
 - **rest** `#7681bb`: Sleep on the hour dial.
 - **cyan** `#20dfe0`: Dissolved solids; sending readings.
 - **blue** `#5b9bff`: Humidity.
-- **violet** `#a98bff`: Power.
-- **pink** `#f06bdc`: Air pump; voltage.
+- **violet** `#a98bff`: Selected text. Not used for a reading.
+- **pink** `#f06bdc`: Air pump.
 - **orange** `#ff9345`: Air temperature.
 - **green** `#41dd9a`: Soil moisture; live.
 - **amber** `#ffc85a`: Warnings; current.
@@ -134,7 +134,7 @@ Tiles have 22px corners, small reading tiles 16px, and the outer shell 32px. But
 
 - **Verdict tile:** status label, verdict, one line of detail, pump button. The button is the bright gradient when it can be used, white while the pump runs, and quiet navy when it can't be used, with the reason beside it.
 - **Hour dial:** 60 marks, one per minute: cyan for sending, pink for the air pump, blue-grey for sleep. A white pointer shows now.
-- **Reading tiles:** buttons that choose what the history chart shows; the chosen one has a border. Dissolved solids has a 24-hour line, temperature a 0 to 50 °C gauge, humidity a ring, and soil 12 hourly blocks, filled when wet. Power, voltage and current are small tiles.
+- **Reading tiles:** buttons that choose what the history chart shows; the chosen one has a border. Dissolved solids and current have a 24-hour line, temperature a 0 to 50 °C gauge, humidity a ring, and soil 12 hourly blocks, filled when wet. All five are the same size on a laptop; on a phone, current takes the full width.
 - **History chart:** a smooth line that never passes the real readings, over a fading fill. Gaps in the data stay gaps. Pointer, touch and arrow keys show exact values.
 - **Weekly bars:** how many hours of each day have readings, out of 24.
 - **Developer mode:** an Off and On pair. Text beneath says when the change takes effect.

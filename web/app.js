@@ -6,7 +6,7 @@ import { isConfigured } from "./config.js";
 const $ = (id) => document.getElementById(id);
 const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
 const demo = !isConfigured || new URLSearchParams(location.search).has("demo");
-const ORDER = ["wet", "tdsPpm", "tempC", "hum", "W", "busV", "mA"], BIG = ORDER.slice(0, 4), WEEK_MS = 7 * 24 * 3600000;
+const ORDER = ["wet", "tdsPpm", "tempC", "hum", "mA"], WEEK_MS = 7 * 24 * 3600000;
 const st = { live: undefined, history: [], historyState: "loading", online: true, everOnline: false, user: null, role: undefined,
              metric: "tdsPpm", hours: 24, settings: null, firmware: null, rangeSet: false, pending: null, problem: "" };
 const tiles = {}, chart = createChart($("chart"));
@@ -21,14 +21,14 @@ if (demo) {
 for (const key of ORDER) {
   const b = document.createElement("button"), name = document.createElement("span"), value = document.createElement("span");
   b.type = "button";
-  b.className = `metric m-${key}${BIG.includes(key) ? " big" : ""}`;
+  b.className = `metric m-${key}`;
   name.className = "name";
-  if (BIG.includes(key)) name.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${key}"/></svg>`;
+  name.innerHTML = `<svg class="i" aria-hidden="true"><use href="#i-${key}"/></svg>`;
   name.append(METRICS[key].name);
   value.className = "value";
-  b.append(name, value);
-  const viz = BIG.includes(key) ? document.createElement("span") : null;
-  if (viz) { viz.className = "viz"; b.append(viz); }
+  const viz = document.createElement("span");
+  viz.className = "viz";
+  b.append(name, value, viz);
   b.addEventListener("click", () => {
     st.metric = key;
     renderReadings();
@@ -53,7 +53,7 @@ function renderReadings() {
       value.append(u);
     }
     b.setAttribute("aria-pressed", String(st.metric === key));
-    if (viz && source) drawTile(key, viz, st.live, st.history, source.now());
+    if (source) drawTile(key, viz, st.live, st.history, source.now());
   }
 }
 

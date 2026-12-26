@@ -1,6 +1,6 @@
 // Made-up readings, so the page can be tried without Firebase or the ESP32.
 // Add ?demo=1 to the address: the board is asleep between hourly checks.
-// &awake=1 shows it awake, &pumping=1 in its hourly pump run, &offline=1 after a missed check, &nopower=1 without the power monitor.
+// &awake=1 shows it awake, &pumping=1 in its hourly pump run, &offline=1 after a missed check, &nopower=1 without the current sensor.
 export function createSource(on) {
   const q = new URLSearchParams(location.search), start = Date.now(), MIN = 60000, H = 60 * MIN, RUN = 12 * MIN;
   const wave = (t, period, size) => size * Math.sin(t / period);
@@ -17,18 +17,14 @@ export function createSource(on) {
       tdsPpm: 88 + wave(t, 3e7, 9) + wave(t, 5e6, 3),
       wet: t < start - 10 * H || t > start - 4 * H,   // one dry spell
     };
-    if (!q.has("nopower")) {
-      r.busV = 12.1 + wave(t, 9e5, 0.08);
-      r.mA = 180 + wave(t, 8e5, 14);
-      r.W = r.busV * r.mA / 1000;
-    }
+    if (!q.has("nopower")) r.mA = 30 + wave(t, 8e6, 9) + wave(t, 8e5, 3);
     return r;
   };
 
   function report(t) {
     if (s.relay2 && t - pumpAt >= RUN) s.relay2 = false;
     const r = sample(t), left = s.relay2 ? Math.ceil((RUN - (t - pumpAt)) / 1000) : 0;
-    if (s.relay2 && r.mA) { r.mA += 650; r.W = r.busV * r.mA / 1000; }
+    if (s.relay2 && r.mA) { r.mA += 90; }
     on.live({ ...r, ...s, relay1: awake, inaOk: !q.has("nopower"), sensorPower: true, rssi: -58, version: "3f9c2a1", pumpLeftS: left,
       pumpUntilS: awake ? left : RUN / 1000, nextInS: Math.max(0, Math.round((checked + H - t) / 1000)), uptimeS: Math.round((t - start) / 1000) });
   }

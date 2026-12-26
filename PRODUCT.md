@@ -19,9 +19,9 @@ The page shows the real board's own readings and confirmed relay states, and say
 An ESP32 wakes every hour, switches its router on, publishes readings to Firebase, runs the air pump for 12 minutes and sleeps. While awake it publishes every 2 seconds. Often viewed next to the physical setup. Public at https://aqua-regen.web.app.
 
 ## Capabilities and Constraints
-- Readings: air temperature, humidity, dissolved solids (TDS), soil wet or dry, voltage, current, power.
+- Readings: air temperature, humidity, dissolved solids (TDS), soil wet or dry, current.
 - Soil moisture is only wet or dry; there is no percentage.
-- The INA226 power monitor is currently not detected, so power, voltage and current show "No reading".
+- The INA226 also measures voltage and power, but its voltage input reads 0 V, so the page shows only current.
 - The pump is an air pump: it adds air to the water. It does not water the soil. It runs for 12 minutes every hour, whatever the sensors read.
 - While the board sleeps, controls wait for the next wake-up. Being asleep is normal and must not look like a fault.
 - Developer mode keeps the board awake for updates over Wi-Fi.
