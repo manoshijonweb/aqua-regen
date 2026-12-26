@@ -166,6 +166,7 @@ export function checks({ live, restarts = 0 }) {
   if (!live) return out;
   if (live.sensorPower !== false) {
     if (noSoil && noTds) out.push("Soil and dissolved solids: check the 5 V and ground wires they share, and the switch on pin 27.");
+    else if (noTds && live.wet && live.tdsMv < 50) out.push(`Dissolved solids: no signal (${live.tdsMv} mV). Check the signal wire on pin 32 and the probe's plug. If soil moisture says Wet while its probe is dry, both sensors have lost their 5 V: check those wires and the switch on pin 27.`);
     else if (noTds) out.push(`Dissolved solids: the signal is too weak to trust${isNum(live.tdsMv) ? ` (${live.tdsMv} mV)` : ""}. Check the signal wire on pin 32 and the probe's plug.`);
     else if (noSoil) out.push("Soil moisture: check its signal wire on pin 35.");
   }

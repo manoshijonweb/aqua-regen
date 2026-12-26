@@ -142,8 +142,8 @@ Open the Serial Monitor at 115200 baud. Each report ends its first line with `ne
 | Firebase error mentioning permission | The ESP32 user's `device` role, and that the rules were deployed |
 | The page says the board missed its check | Power to the board, and that the router has internet |
 | `aqua-regen.local` not found, or the update gets no answer | The board is asleep. Wake it as in step 5, or use the update over the internet |
-| Dissolved solids and soil moisture both say "No reading" | 5 V and GND to those two sensors, and the transistor switch on 27 |
-| Only dissolved solids says "No reading" | The TDS signal wire on 32 and the probe's plug |
+| Soil moisture says "Wet" while its probe is dry | 5 V and GND to the soil and TDS sensors, and the transistor switch on 27. Without power the soil sensor looks wet |
+| Dissolved solids says "No reading" | The TDS signal wire on 32 and the probe's plug |
 | The page says the board keeps restarting | A stronger 5 V supply or another cable. Restarts from installing firmware aren't counted |
 | `INA226: NOT FOUND` | SDA on 26, SCL on 25, 3.3 V and GND |
 

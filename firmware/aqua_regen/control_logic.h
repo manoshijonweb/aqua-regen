@@ -48,8 +48,10 @@ inline Action parseAction(const char* s) {
 constexpr float LOOSE_MV = 500;
 inline bool signalDriven(float mv, float pulledUpMv) { return pulledUpMv - mv < LOOSE_MV; }
 
-// Both sensors share one 5 V supply. Without it the moisture sensor's D0 also falls LOW, which looks like "wet".
-inline bool moistureKnown(bool tdsDriven, bool wet) { return tdsDriven || !wet; }
+// D0 is LOW in water. Most of the quick samples must agree, so a short blip on a dry probe isn't "wet".
+// Without its 5 V the sensor also reads LOW. Nothing here can tell the two apart, and the TDS signal can't
+// either: it drops to 0 mV when the soil probe is in water (26 Dec 2026).
+inline bool soilWet(int lowSamples, int samples) { return lowSamples * 2 > samples; }
 
 inline float tdsPpm(float mv, float tempC) {
   float cv = (mv / 1000.0f) / (1.0f + 0.02f * (tempC - 25.0f));

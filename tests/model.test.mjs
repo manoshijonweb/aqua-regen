@@ -120,3 +120,12 @@ test("what to check names the likely wire", () => {
   assert.equal(c({ wet: undefined, tdsPpm: undefined, sensorPower: false }), ""); assert.match(c({ tempC: undefined }), /pin 33/); assert.match(c({ mA: undefined }), /pins 26 and 25/);
   assert.match(c({}, 3), /3 times/); assert.match(c({ rssi: -85 }), /Wi-Fi/);
 });
+
+test("a wet soil sensor shows as wet even when dissolved solids has no signal", () => {
+  const live = { ts: 1, sensorPower: true, tempC: 27, hum: 55, mA: 0, wet: true, tdsMv: 0 };
+  assert.equal(readMetric("wet", live).text, "Wet");
+  const [c, ...rest] = checks({ live });
+  assert.equal(rest.length, 0);
+  assert.match(c, /no signal \(0 mV\).*Wet while its probe is dry.*5 V/);
+  assert.doesNotMatch(checks({ live: { ...live, wet: false, tdsMv: 290 } })[0], /5 V/);
+});

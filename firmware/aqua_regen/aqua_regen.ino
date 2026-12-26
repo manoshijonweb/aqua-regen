@@ -85,6 +85,12 @@ float readMv(int pin) {
   return s / 11.0;
 }
 
+bool readSoilWet() {
+  int low = 0;
+  for (int i = 0; i < 31; i++) { low += digitalRead(MOIST_D0) == LOW; delay(3); }
+  return ctl::soilWet(low, 31);
+}
+
 void startIna() {
   lastInaTry = millis();
   inaOk = ina.begin();
@@ -145,13 +151,13 @@ void readAndReport() {
 
   if (control.sensorPower) {
     r.tdsMv = readMv(TDS_PIN);
-    r.wet = digitalRead(MOIST_D0) == LOW;
+    r.wet = readSoilWet();
+    r.hasWet = true;
     gpio_pullup_en((gpio_num_t)TDS_PIN);    // is the sensor really driving this pin?
     delay(10);
     r.tdsUpMv = readMv(TDS_PIN);
     gpio_pullup_dis((gpio_num_t)TDS_PIN);
     r.hasTds = ctl::signalDriven(r.tdsMv, r.tdsUpMv);
-    r.hasWet = ctl::moistureKnown(r.hasTds, r.wet);
     r.tdsPpm = ctl::tdsPpm(r.tdsMv, r.hasAir ? r.tempC : WATER_TEMP_C);
   }
 
@@ -160,7 +166,7 @@ void readAndReport() {
   r.hasPower = inaOk;
   if (inaOk) { r.busV = ina.getBusVoltage(); r.mA = ina.getCurrent_mA(); r.W = fabs(r.busV * r.mA / 1000.0); }
 
-  runControl();   // the readings above took ~0.2 s
+  runControl();   // the readings above took ~0.3 s
   r.sensorPower = control.sensorPower; r.developer = control.developer;
   r.router = control.router; r.pump = control.pump; r.pumpLeftS = control.pumpLeftS(millis()); r.pumpUntilS = control.pumpUntilS(millis()); r.nextInS = control.nextInS(millis());
   r.plan = cloudPlan();
@@ -174,7 +180,7 @@ void readAndReport() {
   else {
     if (r.hasTds) Serial.printf("  TDS      : %5.0f mV  ->  %4.0f ppm\n", r.tdsMv, r.tdsPpm);
     else Serial.println("  TDS      : no reading (check its 5 V, GND and the signal wire on GPIO32)");
-    Serial.printf("  Moisture : %s\n", !r.hasWet ? "no reading (check its 5 V and GND)" : r.wet ? "WET" : "DRY");
+    Serial.printf("  Moisture : %s\n", r.wet ? "WET" : "DRY");
   }
   if (r.hasPower) Serial.printf("  INA226   : %6.2f V   %7.1f mA   %5.2f W%s\n", r.busV, r.mA, r.W, r.busV < 0.5 ? "   (0 V: connect VBUS)" : "");
   else Serial.println("  INA226   : not found (check SDA = GPIO26, SCL = GPIO25, 3.3 V, GND)");
