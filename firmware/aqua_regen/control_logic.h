@@ -29,6 +29,21 @@ inline Action parseAction(const char* s) {
   return Action::None;
 }
 
+// ---------------- WATER SENSOR ----------------
+// A working TDS module holds its output steady. If the chip's weak internal pull-up can move it
+// this much, nothing is driving it: the module has no power, or its wire is loose.
+constexpr float LOOSE_MV = 500;
+inline bool signalDriven(float mv, float pulledUpMv) { return pulledUpMv - mv < LOOSE_MV; }
+
+// Both sensors share one 5 V supply. Without it the moisture sensor's D0 also falls LOW, which looks like "wet".
+inline bool moistureKnown(bool tdsDriven, bool wet) { return tdsDriven || !wet; }
+
+inline float tdsPpm(float mv, float tempC) {
+  float cv = (mv / 1000.0f) / (1.0f + 0.02f * (tempC - 25.0f));
+  float t = (133.42f * cv * cv * cv - 255.86f * cv * cv + 857.39f * cv) * 0.5f;
+  return t < 0 ? 0 : t;
+}
+
 // A command left in the database must never act after a restart or reconnect.
 inline bool commandIsFresh(int64_t commandMs, int64_t nowMs, bool clockSet) {
   if (!clockSet) return false;

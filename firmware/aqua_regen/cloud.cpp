@@ -307,10 +307,11 @@ static String toJson(const Reading& r, bool live, const char* ackId) {
   d["ts"][".sv"] = "timestamp";
   // A missing sensor is left out, never sent as 0
   if (r.hasAir)   { d["tempC"] = serialized(String(r.tempC, 1)); d["hum"] = serialized(String(r.hum, 1)); }
-  if (r.hasSoil)  { d["tdsPpm"] = serialized(String(r.tdsPpm, 0)); d["wet"] = r.wet; }
+  if (r.hasTds)   d["tdsPpm"] = serialized(String(r.tdsPpm, 0));
+  if (r.hasWet)   d["wet"] = r.wet;
   if (r.hasPower) { d["busV"] = serialized(String(r.busV, 2)); d["mA"] = serialized(String(r.mA, 1)); d["W"] = serialized(String(r.W, 2)); }
   if (live) {
-    if (r.hasSoil) d["tdsMv"] = serialized(String(r.tdsMv, 0));
+    if (r.sensorPower) { d["tdsMv"] = serialized(String(r.tdsMv, 0)); d["tdsUpMv"] = serialized(String(r.tdsUpMv, 0)); }
     d["inaOk"] = r.hasPower;
     d["developer"] = r.developer;
     d["nextInS"] = r.nextInS;

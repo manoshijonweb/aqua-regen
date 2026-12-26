@@ -6,7 +6,8 @@
 
 struct Reading {
   bool  hasAir;    float tempC, hum;        // DHT22
-  bool  hasSoil;   float tdsMv, tdsPpm; bool wet;   // need sensor power
+  bool  hasTds;    float tdsMv, tdsUpMv, tdsPpm;   // tdsUpMv: the same pin with a weak pull-up
+  bool  hasWet, wet;
   bool  hasPower;  float busV, mA, W;       // INA226
   bool  sensorPower, router, pump, developer;
   uint32_t pumpLeftS, pumpUntilS, nextInS;   // the plan, so the page can show it while the board sleeps

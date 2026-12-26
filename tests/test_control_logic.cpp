@@ -71,6 +71,15 @@ int main() {
     uint32_t s = 0xFFFFFFFFu - 30000; Controller c; c.start(s, false, false); c.tick(s + MIN, true, false); CHECK(c.pump);
     c.tick(s + MIN + PUMP_RUN_MS, true, false); CHECK(!c.pump); CHECK(c.sleepMs(s + MIN + PUMP_RUN_MS) == H - MIN - PUMP_RUN_MS); }
 
+  { // water sensor
+    CHECK(tdsPpm(0, 25) == 0); CHECK(tdsPpm(-5, 25) == 0);                       // 0 V is 0 ppm
+    CHECK(tdsPpm(265, 28.3f) > 95 && tdsPpm(265, 28.3f) < 105); CHECK(tdsPpm(1000, 25) > 360 && tdsPpm(1000, 25) < 375);
+    CHECK(!signalDriven(0, 1308));                                               // measured on the board with no sensor power, 26 Dec 2026
+    CHECK(!signalDriven(265, 1300));                                             // a loose wire picking up noise
+    CHECK(signalDriven(0, 0)); CHECK(signalDriven(265, 340)); CHECK(signalDriven(2300, 2320));
+    CHECK(!moistureKnown(false, true));                                          // no power also looks "wet"
+    CHECK(moistureKnown(false, false)); CHECK(moistureKnown(true, true)); CHECK(moistureKnown(true, false)); }
+
   CHECK(parseAction("pump_on") == Action::PumpOn); CHECK(parseAction("pump_off") == Action::PumpOff);
   CHECK(parseAction("router_off") == Action::None); CHECK(parseAction("") == Action::None); CHECK(parseAction(nullptr) == Action::None);
   const int64_t T = 1800000000000; CHECK(commandIsFresh(T, T + 15000, true)); CHECK(!commandIsFresh(T, T + 15001, true));

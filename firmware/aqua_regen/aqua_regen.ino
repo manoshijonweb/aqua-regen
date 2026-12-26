@@ -75,18 +75,13 @@ void writeRelays() {
   digitalWrite(SENSOR_PWR, control.sensorPower);
 }
 
+// The ESP32 answers about 142 mV for anything too small to measure, even 0 V, so a raw 0 counts as 0 mV
 float readMv(int pin) {
   int v[31];
-  for (int i = 0; i < 31; i++) { v[i] = analogReadMilliVolts(pin); delay(3); }
+  for (int i = 0; i < 31; i++) { v[i] = analogRead(pin) ? analogReadMilliVolts(pin) : 0; delay(3); }
   for (int i = 1; i < 31; i++) { int x = v[i], j = i - 1; while (j >= 0 && v[j] > x) { v[j + 1] = v[j]; j--; } v[j + 1] = x; }
   long s = 0; for (int i = 10; i < 21; i++) s += v[i];
   return s / 11.0;
-}
-
-float tdsPpm(float mv, float tempC) {
-  float cv = (mv / 1000.0) / (1.0 + 0.02 * (tempC - 25.0));
-  float t = (133.42 * cv * cv * cv - 255.86 * cv * cv + 857.39 * cv) * 0.5;
-  return t < 0 ? 0 : t;
 }
 
 void startIna() {
@@ -146,11 +141,16 @@ void readAndReport() {
   r.tempC = dht.readTemperature(); r.hum = dht.readHumidity();
   r.hasAir = !isnan(r.tempC) && !isnan(r.hum);
 
-  r.hasSoil = control.sensorPower;
-  if (r.hasSoil) {
+  if (control.sensorPower) {
     r.tdsMv = readMv(TDS_PIN);
-    r.tdsPpm = tdsPpm(r.tdsMv, r.hasAir ? r.tempC : WATER_TEMP_C);
     r.wet = digitalRead(MOIST_D0) == LOW;
+    gpio_pullup_en((gpio_num_t)TDS_PIN);    // is the sensor really driving this pin?
+    delay(10);
+    r.tdsUpMv = readMv(TDS_PIN);
+    gpio_pullup_dis((gpio_num_t)TDS_PIN);
+    r.hasTds = ctl::signalDriven(r.tdsMv, r.tdsUpMv);
+    r.hasWet = ctl::moistureKnown(r.hasTds, r.wet);
+    r.tdsPpm = ctl::tdsPpm(r.tdsMv, r.hasAir ? r.tempC : WATER_TEMP_C);
   }
 
   if (inaOk && !ina.isConnected()) inaOk = false;             // unplugged while running
@@ -158,7 +158,7 @@ void readAndReport() {
   r.hasPower = inaOk;
   if (inaOk) { r.busV = ina.getBusVoltage(); r.mA = ina.getCurrent_mA(); r.W = fabs(r.busV * r.mA / 1000.0); }
 
-  runControl();   // the readings above took ~0.1 s
+  runControl();   // the readings above took ~0.2 s
   r.sensorPower = control.sensorPower; r.developer = control.developer;
   r.router = control.router; r.pump = control.pump; r.pumpLeftS = control.pumpLeftS(millis()); r.pumpUntilS = control.pumpUntilS(millis()); r.nextInS = control.nextInS(millis());
   cloudPublish(r);
@@ -167,8 +167,12 @@ void readAndReport() {
                 r.developer ? "ON" : "OFF", r.router ? "ON" : "OFF", r.pump ? "ON" : "OFF", cloudStatus());
   if (r.hasAir) Serial.printf("  DHT22    : %.1f C   %.1f %%RH\n", r.tempC, r.hum);
   else Serial.println("  DHT22    : no reading (check data on GPIO33, 3.3 V, pull-up)");
-  if (r.hasSoil) Serial.printf("  TDS      : %5.0f mV  ->  %4.0f ppm\n  Moisture : %s\n", r.tdsMv, r.tdsPpm, r.wet ? "WET" : "DRY");
-  else Serial.println("  TDS, moisture: sensor power is OFF");
+  if (!r.sensorPower) Serial.println("  TDS, moisture: sensor power is OFF");
+  else {
+    if (r.hasTds) Serial.printf("  TDS      : %5.0f mV  ->  %4.0f ppm\n", r.tdsMv, r.tdsPpm);
+    else Serial.println("  TDS      : no reading (check its 5 V, GND and the signal wire on GPIO32)");
+    Serial.printf("  Moisture : %s\n", !r.hasWet ? "no reading (check its 5 V and GND)" : r.wet ? "WET" : "DRY");
+  }
   if (r.hasPower) Serial.printf("  INA226   : %6.2f V   %7.1f mA   %5.2f W%s\n", r.busV, r.mA, r.W, r.busV < 0.5 ? "   (0 V: connect VBUS)" : "");
   else Serial.println("  INA226   : not found (check SDA = GPIO26, SCL = GPIO25, 3.3 V, GND)");
 }
