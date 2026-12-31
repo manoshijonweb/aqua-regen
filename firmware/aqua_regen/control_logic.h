@@ -43,14 +43,15 @@ inline Action parseAction(const char* s) {
 }
 
 // ---------------- WATER SENSOR ----------------
-// A working TDS module holds its output steady. If the chip's weak internal pull-up can move it
-// this much, nothing is driving it: the module has no power, or its wire is loose.
-constexpr float LOOSE_MV = 500;
-inline bool signalDriven(float mv, float pulledUpMv) { return pulledUpMv - mv < LOOSE_MV; }
+// The chip's weak internal pull-up takes an empty pin to the top of the scale, about 3155 mV. The TDS module holds
+// it lower: at about 1340 mV with no signal and 2799 mV at its strongest (30 Dec 2026). So this finds a wire that is
+// off the pin. A probe that isn't touching the water looks the same as pure water. Not tested: a module without power.
+constexpr float EMPTY_PIN_MV = 2950;
+inline bool signalConnected(float pulledUpMv) { return pulledUpMv < EMPTY_PIN_MV; }
 
 // D0 is LOW in water. Most of the quick samples must agree, so a short blip on a dry probe isn't "wet".
-// Without its 5 V the sensor also reads LOW. Nothing here can tell the two apart, and the TDS signal can't
-// either: it drops to 0 mV when the soil probe is in water (26 Dec 2026).
+// A loose D0 wire reads dry, because the pin has a pull-up. Nothing here can tell the two apart.
+// Keep it off GPIO35: its HIGH there added 215 to 300 mV to the TDS pin next to it, GPIO32 (30 Dec 2026).
 inline bool soilWet(int lowSamples, int samples) { return lowSamples * 2 > samples; }
 
 inline float tdsPpm(float mv, float tempC) {

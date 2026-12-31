@@ -106,7 +106,7 @@ body:has(#banner:not([hidden])) { --extra: 48px; }   /* the banner takes room fr
 .control .dial { grid-row: 1 / 3; align-self: center; }
 .controlText p, .controlAction p { color: var(--soft); font-size: .9375rem; text-wrap: pretty; }
 .controlAction { align-self: start; }
-.controlAction .button { width: 100%; margin-top: .5rem; }
+.controlAction .button { width: 100%; margin-top: .5rem; padding-inline: .5rem; }
 .controlAction p { margin-top: .4rem; font-size: .875rem; line-height: 1.35; }
 .controlAction p:empty { display: none; }
 
@@ -135,6 +135,7 @@ body:has(#banner:not([hidden])) { --extra: 48px; }   /* the banner takes room fr
 li + li .reading { position: relative; }
 li + li .reading::before { content: ""; position: absolute; inset: 0 1.1rem auto; border-top: 1px solid var(--line); }
 .name { white-space: nowrap; }
+.reading .over { display: block; line-height: 1; }
 .reading .icon { width: 18px; height: 18px; color: var(--mark); }
 .value { font-size: 1.25rem; font-weight: 500; letter-spacing: -.02em; text-align: right; white-space: nowrap; }
 .value small { color: var(--soft); font-size: .875rem; font-weight: 400; letter-spacing: 0; }

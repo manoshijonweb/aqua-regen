@@ -28,9 +28,9 @@
 #include "cloud.h"
 
 // ---------------- PIN MAP ----------------
-#define SENSOR_PWR   27   // transistor switch -> 5 V to TDS + moisture (HIGH = on)
+#define SENSOR_PWR   27   // transistor switch -> 5 V to the TDS sensor (HIGH = on). The soil sensor runs from 3.3 V
 #define TDS_PIN      32   // TDS analog signal (ADC1, works with WiFi on)
-#define MOIST_D0     35   // moisture sensor D0 (LOW = wet, HIGH = dry), input-only pin
+#define MOIST_D0     19   // moisture sensor D0 (LOW = wet, HIGH = dry). Not 35: it disturbs the TDS pin beside it
 #define DHT_PIN      33   // DHT22 data
 #define RELAY1_PIN   23   // relay 1 -> the router that gives this board internet
 #define RELAY2_PIN   22   // relay 2 -> air pump (air into the water)
@@ -153,11 +153,11 @@ void readAndReport() {
     r.tdsMv = readMv(TDS_PIN);
     r.wet = readSoilWet();
     r.hasWet = true;
-    gpio_pullup_en((gpio_num_t)TDS_PIN);    // is the sensor really driving this pin?
+    gpio_pullup_en((gpio_num_t)TDS_PIN);    // is the signal wire on this pin?
     delay(10);
     r.tdsUpMv = readMv(TDS_PIN);
     gpio_pullup_dis((gpio_num_t)TDS_PIN);
-    r.hasTds = ctl::signalDriven(r.tdsMv, r.tdsUpMv);
+    r.hasTds = ctl::signalConnected(r.tdsUpMv);
     r.tdsPpm = ctl::tdsPpm(r.tdsMv, r.hasAir ? r.tempC : WATER_TEMP_C);
   }
 
@@ -179,7 +179,7 @@ void readAndReport() {
   if (!r.sensorPower) Serial.println("  TDS, moisture: sensor power is OFF");
   else {
     if (r.hasTds) Serial.printf("  TDS      : %5.0f mV  ->  %4.0f ppm\n", r.tdsMv, r.tdsPpm);
-    else Serial.println("  TDS      : no reading (check its 5 V, GND and the signal wire on GPIO32)");
+    else Serial.println("  TDS      : no reading (check the signal wire on GPIO32)");
     Serial.printf("  Moisture : %s\n", r.wet ? "WET" : "DRY");
   }
   if (r.hasPower) Serial.printf("  INA226   : %6.2f V   %7.1f mA   %5.2f W%s\n", r.busV, r.mA, r.W, r.busV < 0.5 ? "   (0 V: connect VBUS)" : "");
@@ -193,7 +193,7 @@ void setup() {
   pinMode(SENSOR_PWR, OUTPUT); digitalWrite(SENSOR_PWR, HIGH);
   gpio_deep_sleep_hold_dis();
   for (int pin : {RELAY1_PIN, RELAY2_PIN, SENSOR_PWR}) gpio_hold_dis((gpio_num_t)pin);
-  pinMode(MOIST_D0, INPUT);
+  pinMode(MOIST_D0, INPUT_PULLUP);
   analogReadResolution(12);
   analogSetAttenuation(ADC_11db);
 

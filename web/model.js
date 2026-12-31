@@ -13,6 +13,10 @@ export const METRICS = {
   mA:     { name: "Current",         short: "Current", unit: "mA",  digits: 0, min: 0, span: 60 },
 };
 
+// The board can't measure a TDS signal under about 142 mV, so a lower reading arrives as 0
+const TDS_MIN_PPM = 55;
+const tooLow = (key, v) => key === "tdsPpm" && v < TDS_MIN_PPM;
+
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 
 // toFixed alone turns -0.2 into "-0"
@@ -27,10 +31,11 @@ export function readMetric(key, live) {
       : { ok: false, text: "No reading", unit: "" };
   }
   if (!isNum(v)) return { ok: false, text: "No reading", unit: "" };
-  return { ok: true, text: rounded(v, m.digits), unit: m.unit };
+  return { ok: true, text: numberText(key, v), unit: m.unit };
 }
 
-export const valueText = (key, v) => key === "wet" ? (v ? "Wet" : "Dry") : `${rounded(v, METRICS[key].digits)} ${METRICS[key].unit}`;
+const numberText = (key, v) => tooLow(key, v) ? `Below ${TDS_MIN_PPM}` : rounded(v, METRICS[key].digits);
+export const valueText = (key, v) => key === "wet" ? (v ? "Wet" : "Dry") : `${numberText(key, v)} ${METRICS[key].unit}`;
 
 const num = (v) => isNum(v) ? v : 0;
 export const clock = (ts) => new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -168,10 +173,9 @@ export function checks({ live, restarts = 0 }) {
   const out = [], noSoil = typeof live?.wet !== "boolean", noTds = !isNum(live?.tdsPpm);
   if (!live) return out;
   if (live.sensorPower !== false) {
-    if (noSoil && noTds) out.push("Soil and dissolved solids: check the 5 V and ground wires they share, and the switch on pin 27.");
-    else if (noTds && live.wet && live.tdsMv < 50) out.push(`Dissolved solids: no signal (${live.tdsMv} mV). Check the signal wire on pin 32 and the probe's plug. If soil moisture says Wet while its probe is dry, both sensors have lost their 5 V: check those wires and the switch on pin 27.`);
-    else if (noTds) out.push(`Dissolved solids: the signal is too weak to trust${isNum(live.tdsMv) ? ` (${live.tdsMv} mV)` : ""}. Check the signal wire on pin 32 and the probe's plug.`);
-    else if (noSoil) out.push("Soil moisture: check its signal wire on pin 35.");
+    if (noSoil && noTds) out.push("Soil and dissolved solids: check the power and ground wires of both sensors, and the switch on pin 27.");
+    else if (noTds) out.push("Dissolved solids: check the sensor's signal wire on pin 32.");
+    else if (noSoil) out.push("Soil moisture: check its signal wire on pin 19.");
   }
   if (!isNum(live.tempC) || !isNum(live.hum)) out.push("Air temperature and humidity: check the data wire on pin 33 and the 3.3 V wire.");
   if (!isNum(live.mA)) out.push("Current: check pins 26 and 25 and the 3.3 V wire.");
@@ -252,7 +256,10 @@ export function verdict({ live, link, now, restarts = 0, online = true }) {
 
   if (live.sensorPower === false) return say("Water sensors are off", "Sensor power is switched off on the board.", missing);
   if (missing) return say(silent.length === 1 ? "One sensor is silent" : "Some sensors are silent", missing, next);
-  if (restarts >= MANY_RESTARTS) return say("The board keeps restarting", `Every sensor is working, but it restarted ${restarts} times in the last 24 hours.`, next);
+  // Pure water and a probe that isn't touching the water look the same from here
+  const low = tooLow("tdsPpm", live.tdsPpm);
+  if (restarts >= MANY_RESTARTS) return say("The board keeps restarting", `${low ? "It" : "Every sensor is working, but it"} restarted ${restarts} times in the last 24 hours.`, low && "Dissolved solids are too low to measure.", next);
+  if (low) return say("The board is reporting", "Dissolved solids are too low to measure, which is normal for filtered water. In other water, clean the probe and cover its pins.", next);
   return say("All is well", asleep ? `Every sensor reported at ${clock(live.ts)}.` : "Every sensor is reporting.", next);
 }
 

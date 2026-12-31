@@ -102,9 +102,9 @@ int main() {
   { // water sensor
     CHECK(tdsPpm(0, 25) == 0); CHECK(tdsPpm(-5, 25) == 0);                       // 0 V is 0 ppm
     CHECK(tdsPpm(265, 28.3f) > 95 && tdsPpm(265, 28.3f) < 105); CHECK(tdsPpm(1000, 25) > 360 && tdsPpm(1000, 25) < 375);
-    CHECK(!signalDriven(0, 1308));                                               // measured on the board with no sensor power, 26 Dec 2026
-    CHECK(!signalDriven(265, 1300));                                             // a loose wire picking up noise
-    CHECK(signalDriven(0, 0)); CHECK(signalDriven(265, 340)); CHECK(signalDriven(2300, 2320));
+    CHECK(tdsPpm(830, 28.3f) > 285 && tdsPpm(830, 28.3f) < 290); CHECK(tdsPpm(2440, 28.3f) > 1105 && tdsPpm(2440, 28.3f) < 1115);
+    for (float mv : {1299.0f, 1346.0f, 1376.0f, 1568.0f, 1866.0f, 2799.0f}) CHECK(signalConnected(mv));   // measured: no signal, filtered water, tap water, metal on the pins
+    CHECK(!signalConnected(3155)); CHECK(!signalConnected(3000));                // nothing on the pin: the pull-up takes it to the top
     CHECK(soilWet(31, 31)); CHECK(soilWet(16, 31)); CHECK(!soilWet(15, 31)); CHECK(!soilWet(3, 31)); CHECK(!soilWet(0, 31)); }   // a blip isn't water
 
   CHECK(parseAction("pump_on") == Action::PumpOn); CHECK(parseAction("pump_off") == Action::PumpOff);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { METRICS, readMetric, linkState, segments, niceScale, controlBlock, accountBlock, developerText, firmwareText, ago, duration, verdict, planOf, gapMs, everyText, thin, restarts, checks, settingText, cycleParts, dialText, facts, defaultHours } from "../web/model.js";
+import { METRICS, readMetric, linkState, segments, niceScale, controlBlock, accountBlock, developerText, firmwareText, ago, duration, verdict, planOf, gapMs, everyText, thin, restarts, checks, settingText, cycleParts, dialText, facts, defaultHours, valueText } from "../web/model.js";
 
 test("missing or bad values are never shown as a number", () => {
   for (const live of [undefined, null, {}, { tempC: null }, { tempC: NaN }]) assert.equal(readMetric("tempC", live).text, "No reading");
@@ -121,7 +121,7 @@ test("restarts are counted over one day and change the verdict", () => {
 });
 test("what to check names the likely wire", () => {
   const c = (x, r = 0) => checks({ live: { ...full, rssi: -60, ...x }, restarts: r }).join(" ");
-  assert.equal(c({}), ""); assert.match(c({ wet: undefined, tdsPpm: undefined }), /5 V and ground/); assert.match(c({ tdsPpm: undefined }), /too weak.*pin 32/);
+  assert.equal(c({}), ""); assert.match(c({ wet: undefined, tdsPpm: undefined }), /power and ground.*pin 27/); assert.match(c({ tdsPpm: undefined }), /signal wire.*pin 32/);
   assert.equal(c({ wet: undefined, tdsPpm: undefined, sensorPower: false }), ""); assert.match(c({ tempC: undefined }), /pin 33/); assert.match(c({ mA: undefined }), /pins 26 and 25/);
   assert.match(c({}, 3), /3 times/); assert.match(c({ rssi: -85 }), /Wi-Fi/);
 });
@@ -129,10 +129,24 @@ test("what to check names the likely wire", () => {
 test("a wet soil sensor shows as wet even when dissolved solids has no signal", () => {
   const live = { ts: 1, sensorPower: true, tempC: 27, hum: 55, mA: 0, wet: true, tdsMv: 0 };
   assert.equal(readMetric("wet", live).text, "Wet");
-  const [c, ...rest] = checks({ live });
-  assert.equal(rest.length, 0);
-  assert.match(c, /no signal \(0 mV\).*Wet while its probe is dry.*5 V/);
-  assert.doesNotMatch(checks({ live: { ...live, wet: false, tdsMv: 290 } })[0], /5 V/);
+  assert.equal(checks({ live }).length, 1);
+});
+test("dissolved solids too low to measure says so instead of 0", () => {
+  assert.deepEqual(readMetric("tdsPpm", { tdsPpm: 0 }), { ok: true, text: "Below 55", unit: "ppm" });
+  assert.equal(readMetric("tdsPpm", { tdsPpm: 54 }).text, "Below 55"); assert.equal(readMetric("tdsPpm", { tdsPpm: 55 }).text, "55");
+  assert.equal(valueText("tdsPpm", 0), "Below 55 ppm"); assert.equal(valueText("tdsPpm", 890), "890 ppm"); assert.equal(valueText("mA", 0), "0 mA");
+  assert.equal(facts([{ ts: 1, tdsPpm: 0 }, { ts: 2, tdsPpm: 890 }], "tdsPpm", 0, 3)[0].value, "Below 55 ppm");
+  assert.deepEqual(checks({ live: { ...full, tdsPpm: 0 } }), []);   // normal in filtered water, so not a thing to check
+});
+test("the page doesn't claim every sensor works while dissolved solids can't be measured", () => {
+  // Pure water and a dirty or dry probe both arrive as 0
+  for (const link of ["live", "asleep"]) for (const restarts of [0, 3]) {
+    const v = verdict({ live: { ...full, tdsPpm: 0 }, link, now: 0, restarts }), text = `${v.title} ${v.detail}`;
+    assert.doesNotMatch(text, /all is well|every sensor/i); assert.match(text, /too low to measure/);
+  }
+  assert.match(verdict({ live: { ...full, tdsPpm: 0 }, link: "live", now: 0 }).detail, /filtered water.*clean the probe/);
+  assert.match(verdict({ live: { ...full, tdsPpm: 0 }, link: "live", now: 0, restarts: 3 }).detail, /^It restarted 3 times/);
+  assert.equal(verdict({ live: { ...full, tdsPpm: 55 }, link: "live", now: 0 }).title, "All is well");
 });
 
 test("the middle of the dial says what happens next", () => {

@@ -69,7 +69,10 @@ function renderReadings() {
     const text = waiting ? "Waiting" : switchedOff ? "Sensor off" : r.text;
     if (value.dataset.shown === text) continue;
     value.dataset.shown = text;
-    value.textContent = text;
+    // "Below 55 ppm" is too wide for the row, so "Below" sits above the number
+    const [, over, rest] = text.match(/^(Below) (.*)$/) || [, "", text];
+    value.textContent = rest;
+    if (over) value.prepend(make("small", { className: "over", textContent: `${over} ` }));
     value.classList.toggle("none", !r.ok);
     value.classList.toggle("skeleton", waiting);
     if (r.unit) value.append(make("small", { textContent: ` ${r.unit}` }));

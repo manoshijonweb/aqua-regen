@@ -106,12 +106,15 @@ The pump is off during an update. If an update fails, the board keeps the firmwa
 |---|---|
 | DHT22 data | 33 |
 | TDS signal | 32 |
-| Moisture D0 | 35 |
+| Moisture D0 | 19 |
 | Sensor power switch | 27 |
 | Relay 1, router | 23 |
 | Relay 2, air pump | 22 |
 | INA226 SDA | **26** |
 | INA226 SCL | **25** |
+
+- **Power the soil sensor from 3.3 V, not 5 V.** Its D0 wire carries the same voltage, and the ESP32's pins take 3.3 V at most.
+- **Keep D0 off pin 35.** There it disturbs the TDS pin beside it, and dissolved solids reads about 70 to 110 ppm too high whenever the soil is dry.
 
 ## What happens at each check
 
@@ -151,8 +154,10 @@ Open the Serial Monitor at 115200 baud. Each report ends its first line with `ne
 | Firebase error mentioning permission | The ESP32 user's `device` role, and that the rules were deployed |
 | The app says the board missed its check | Power to the board, and that the router has internet |
 | `aqua-regen.local` not found, or the update gets no answer | The board is asleep. Wake it as in step 5, or use the update over the internet |
-| Soil moisture says "Wet" while its probe is dry | 5 V and GND to the soil and TDS sensors, and the transistor switch on 27. Without power the soil sensor looks wet |
-| Dissolved solids says "No reading" | The TDS signal wire on 32 and the probe's plug |
+| Soil moisture says "Wet" while its probe is dry | The soil sensor's 3.3 V and GND wires, then the small dial on its board |
+| Soil moisture says "Dry" while its probe is wet | The D0 wire is loose, or still on 35. Move it to 19 |
+| Dissolved solids says "No reading" | The TDS signal wire on 32 |
+| Dissolved solids stays at "Below 55 ppm" | This is normal for filtered water. In other water, clean the probe's two metal pins and cover them fully. Then lay metal across both pins: the reading should jump to about 1,100 ppm. If it doesn't, check the TDS board's power light, its GND and the probe's plug |
 | The app says the board keeps restarting | A stronger 5 V supply or another cable. Restarts from installing firmware aren't counted |
 | `INA226: NOT FOUND` | SDA on 26, SCL on 25, 3.3 V and GND |
 
